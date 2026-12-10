@@ -47,11 +47,11 @@ func (f *fakeBookings) UpdateStatus(_ context.Context, id uuid.UUID, status doma
 	return domain.Booking{ID: id, Status: status}, nil
 }
 
-func (f *fakeBookings) BusyIntervals(_ context.Context, masterIDs []uuid.UUID, _, _ time.Time) ([]domain.Interval, error) {
+func (f *fakeBookings) BusyIntervals(_ context.Context, masterIDs []uuid.UUID, from, to time.Time) ([]domain.Interval, error) {
 	f.busyArgs = masterIDs
 	var out []domain.Interval
 	for _, b := range f.busy {
-		if slices.Contains(masterIDs, b.MasterID) {
+		if slices.Contains(masterIDs, b.MasterID) && b.StartsAt.Before(to) && from.Before(b.EndsAt) {
 			out = append(out, b)
 		}
 	}

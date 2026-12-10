@@ -60,11 +60,24 @@ type fakeBookings struct {
 	err       error
 	listDate  string
 	newStatus domain.BookingStatus
+	slots     []time.Time
+	slotsArgs *slotsArgs
+}
+
+type slotsArgs struct {
+	serviceID uuid.UUID
+	masterID  *uuid.UUID
+	date      string
 }
 
 func (f *fakeBookings) Create(_ context.Context, p bookings_service.CreateParams) (domain.Booking, error) {
 	f.got = &p
 	return f.result, f.err
+}
+
+func (f *fakeBookings) Slots(_ context.Context, serviceID uuid.UUID, masterID *uuid.UUID, date string) ([]time.Time, error) {
+	f.slotsArgs = &slotsArgs{serviceID, masterID, date}
+	return f.slots, f.err
 }
 
 func (f *fakeBookings) ListDay(_ context.Context, date string) ([]domain.Booking, error) {

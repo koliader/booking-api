@@ -37,3 +37,16 @@ func TestWorkingHoursFits(t *testing.T) {
 	require.True(t, h.Fits(opening.Add(9*time.Hour), opening.Add(10*time.Hour)), "ends exactly at closing")
 	require.False(t, h.Fits(opening.Add(9*time.Hour), opening.Add(10*time.Hour+time.Minute)))
 }
+
+func TestDayOnDSTChange(t *testing.T) {
+	h, err := NewWorkingHours("Europe/Sofia", "09:00", "19:00")
+	require.NoError(t, err)
+	for _, date := range []time.Time{
+		time.Date(2027, 3, 28, 12, 0, 0, 0, time.UTC),  // clocks go forward
+		time.Date(2027, 10, 31, 12, 0, 0, 0, time.UTC), // clocks go back
+	} {
+		opens, closes := h.Day(date)
+		require.Equal(t, 9, opens.In(h.Location).Hour(), date)
+		require.Equal(t, 19, closes.In(h.Location).Hour(), date)
+	}
+}
