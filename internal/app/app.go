@@ -14,6 +14,11 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/koliader/booking-api/internal/config"
+	bookings_service "github.com/koliader/booking-api/internal/service/bookings"
+	masters_service "github.com/koliader/booking-api/internal/service/masters"
+	services_service "github.com/koliader/booking-api/internal/service/services"
+	"github.com/koliader/booking-api/internal/store/db"
+	sqlc "github.com/koliader/booking-api/internal/store/db/sqlc"
 	"github.com/koliader/booking-api/internal/transport/api"
 )
 
@@ -23,13 +28,28 @@ func Run(cfg config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	hours, err := bookings_service.NewWorkingHours(cfg.SalonTimezone, cfg.OpensAt, cfg.ClosesAt)
+	if err != nil {
+		return fmt.Errorf("invalid working hours: %w", err)
+	}
+
 	connPool, err := pgxpool.New(ctx, cfg.DBSource)
 	if err != nil {
 		return fmt.Errorf("cannot connect to db: %w", err)
 	}
 	defer connPool.Close()
+	store := sqlc.NewStore(connPool)
 
-	server := api.NewServer(cfg, connPool.Ping)
+	serviceRepo := db.NewPostgresServiceRepository(store)
+	masterRepo := db.NewPostgresMasterRepository(store)
+	bookingRepo := db.NewPostgresBookingRepository(store)
+
+	server := api.NewServer(cfg, api.Services{
+		Services: services_service.NewService(serviceRepo),
+		Masters:  masters_service.NewService(masterRepo),
+		Bookings: bookings_service.NewService(bookingRepo, serviceRepo, masterRepo, hours),
+		Health:   connPool.Ping,
+	})
 	if err := server.Serve(ctx, cfg.ServerAddress); err != nil {
 		return fmt.Errorf("cannot serve: %w", err)
 	}

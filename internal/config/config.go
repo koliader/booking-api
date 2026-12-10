@@ -19,6 +19,10 @@ type Config struct {
 	DBSource      string `mapstructure:"DB_SOURCE"`
 	ServerAddress string `mapstructure:"SERVER_ADDRESS"`
 	Environment   string `mapstructure:"ENVIRONMENT"`
+	// The salon's opening hours, as HH:MM in SalonTimezone (an IANA name).
+	SalonTimezone string `mapstructure:"SALON_TIMEZONE"`
+	OpensAt       string `mapstructure:"OPENS_AT"`
+	ClosesAt      string `mapstructure:"CLOSES_AT"`
 }
 
 // Load reads the configuration from the environment inside a container and

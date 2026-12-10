@@ -1,0 +1,188 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/koliader/booking-api/internal/apperr"
+	"github.com/koliader/booking-api/internal/config"
+	"github.com/koliader/booking-api/internal/domain"
+	bookings_service "github.com/koliader/booking-api/internal/service/bookings"
+)
+
+type fakeServices struct{ list []domain.Service }
+
+func (f fakeServices) ListActive(context.Context) ([]domain.Service, error) { return f.list, nil }
+
+type fakeMasters struct{ list []domain.Master }
+
+func (f fakeMasters) ListActive(context.Context) ([]domain.Master, error) { return f.list, nil }
+
+type fakeBookings struct {
+	got    *bookings_service.CreateParams
+	result domain.Booking
+	err    error
+}
+
+func (f *fakeBookings) Create(_ context.Context, p bookings_service.CreateParams) (domain.Booking, error) {
+	f.got = &p
+	return f.result, f.err
+}
+
+func newTestServer(bookings *fakeBookings) *Server {
+	return NewServer(config.Config{Environment: "test"}, Services{
+		Services: fakeServices{list: []domain.Service{{
+			ID: uuid.MustParse("11111111-1111-1111-1111-111111111111"), Name: "Педикюр",
+			DurationMin: 60, PriceCents: 2300, Active: true,
+		}}},
+		Masters:  fakeMasters{list: []domain.Master{}},
+		Bookings: bookings,
+		Health:   func(context.Context) error { return nil },
+	})
+}
+
+func do(s *Server, method, path, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	s.router.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestListServices(t *testing.T) {
+	rec := do(newTestServer(&fakeBookings{}), http.MethodGet, "/services", "")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.JSONEq(t, `[{
+		"id": "11111111-1111-1111-1111-111111111111",
+		"name": "Педикюр", "duration_min": 60, "price_cents": 2300, "price_from": false
+	}]`, rec.Body.String())
+}
+
+func TestListMastersIsAnArrayWhenEmpty(t *testing.T) {
+	rec := do(newTestServer(&fakeBookings{}), http.MethodGet, "/masters", "")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.JSONEq(t, `[]`, rec.Body.String())
+}
+
+const validBooking = `{
+	"service_id": "11111111-1111-1111-1111-111111111111",
+	"starts_at": "2026-12-11T10:30:00+02:00",
+	"name": "Ivana",
+	"phone": "+359 88 812 3456",
+	"comment": "first visit"
+}`
+
+func TestCreateBooking(t *testing.T) {
+	startsAt := time.Date(2026, 12, 11, 8, 30, 0, 0, time.UTC)
+	bookings := &fakeBookings{result: domain.Booking{
+		ID:          uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+		ServiceID:   uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+		ServiceName: "Педикюр",
+		MasterID:    uuid.MustParse("33333333-3333-3333-3333-333333333333"),
+		MasterName:  "Елена",
+		ClientName:  "Ivana",
+		Phone:       "+359 88 812 3456",
+		StartsAt:    startsAt,
+		EndsAt:      startsAt.Add(time.Hour),
+		Status:      domain.BookingNew,
+	}}
+
+	rec := do(newTestServer(bookings), http.MethodPost, "/bookings", validBooking)
+
+	require.Equal(t, http.StatusCreated, rec.Code)
+	require.JSONEq(t, `{
+		"id": "22222222-2222-2222-2222-222222222222",
+		"service_id": "11111111-1111-1111-1111-111111111111",
+		"service_name": "Педикюр",
+		"master_id": "33333333-3333-3333-3333-333333333333",
+		"master_name": "Елена",
+		"starts_at": "2026-12-11T08:30:00Z",
+		"ends_at": "2026-12-11T09:30:00Z",
+		"status": "new"
+	}`, rec.Body.String(), "the client's own phone and name are not echoed")
+
+	require.NotNil(t, bookings.got)
+	require.True(t, startsAt.Equal(bookings.got.StartsAt))
+	require.Equal(t, "Ivana", bookings.got.ClientName)
+	require.Nil(t, bookings.got.MasterID, "no master requested")
+}
+
+func TestCreateBookingWithMaster(t *testing.T) {
+	bookings := &fakeBookings{}
+	body := strings.Replace(validBooking, `"name"`,
+		`"master_id": "33333333-3333-3333-3333-333333333333", "name"`, 1)
+
+	rec := do(newTestServer(bookings), http.MethodPost, "/bookings", body)
+
+	require.Equal(t, http.StatusCreated, rec.Code)
+	require.Equal(t, uuid.MustParse("33333333-3333-3333-3333-333333333333"), *bookings.got.MasterID)
+}
+
+func TestCreateBookingBadRequests(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"not JSON", `{"service_id": `, "request body is not valid JSON"},
+		{"empty body", ``, "request body is empty"},
+		{"missing field", `{"starts_at": "2026-12-11T10:30:00+02:00", "name": "Ivana", "phone": "0888123456"}`,
+			"service id is required"},
+		{"bad id", strings.Replace(validBooking, "11111111-1111-1111-1111-111111111111", "haircut", 1),
+			"service id must be an id"},
+		{"bad time", strings.Replace(validBooking, "2026-12-11T10:30:00+02:00", "11.12.2026 10:30", 1),
+			"times must be RFC 3339, e.g. 2026-12-11T10:30:00+02:00"},
+		{"unknown field", strings.Replace(validBooking, `"comment"`, `"email": "a@b.c", "comment"`, 1),
+			`unknown field "email"`},
+		{"wrong type", strings.Replace(validBooking, `"Ivana"`, `42`, 1), "name has the wrong type"},
+		{"too large", `{"comment": "` + strings.Repeat("a", maxBodyBytes) + `"}`, "request body is too large"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bookings := &fakeBookings{}
+			rec := do(newTestServer(bookings), http.MethodPost, "/bookings", tt.body)
+
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			require.JSONEq(t, `{"error": `+quote(tt.want)+`}`, rec.Body.String())
+			require.Nil(t, bookings.got, "the service is not called")
+		})
+	}
+}
+
+func TestCreateBookingServiceErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantError  string
+	}{
+		{"rule broken", apperr.New(apperr.InvalidArgument, "the visit must fit within opening hours"),
+			http.StatusBadRequest, "the visit must fit within opening hours"},
+		{"slot taken", apperr.New(apperr.AlreadyExists, "this time is already taken"),
+			http.StatusConflict, "this time is already taken"},
+		{"database down", errors.New("dial tcp 127.0.0.1:5435: connection refused"),
+			http.StatusInternalServerError, "internal error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := do(newTestServer(&fakeBookings{err: tt.err}), http.MethodPost, "/bookings", validBooking)
+
+			require.Equal(t, tt.wantStatus, rec.Code)
+			require.JSONEq(t, `{"error": `+quote(tt.wantError)+`}`, rec.Body.String())
+		})
+	}
+}
+
+func quote(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+}

@@ -35,7 +35,7 @@ func TestHealth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			server := NewServer(config.Config{Environment: "test"}, tt.check)
+			server := NewServer(config.Config{Environment: "test"}, Services{Health: tt.check})
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/health", nil)
 
