@@ -41,6 +41,7 @@ type MastersService interface {
 type BookingsService interface {
 	Create(ctx context.Context, p bookings_service.CreateParams) (domain.Booking, error)
 	ListDay(ctx context.Context, date string) ([]domain.Booking, error)
+	Slots(ctx context.Context, serviceID uuid.UUID, masterID *uuid.UUID, date string) ([]time.Time, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status domain.BookingStatus) (domain.Booking, error)
 }
 
@@ -111,6 +112,7 @@ func (s *Server) setupRouter() {
 	// public
 	router.GET("/services", s.listServices)
 	router.GET("/masters", s.listMasters)
+	router.GET("/slots", s.listSlots)
 	router.POST("/bookings", s.createBooking)
 	router.POST("/auth/login", s.login)
 

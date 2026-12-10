@@ -43,9 +43,14 @@ func parseClock(s string) (time.Duration, error) {
 
 // Day returns the salon's opening and closing instants on the local date of t.
 func (h WorkingHours) Day(t time.Time) (opens, closes time.Time) {
+	// Wall-clock times built with time.Date, not midnight plus an offset: on a
+	// DST change day the day is 23 or 25 hours long, and 09:00 is not
+	// midnight + 9h.
 	local := t.In(h.Location)
-	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, h.Location)
-	return midnight.Add(h.Opens), midnight.Add(h.Closes)
+	at := func(offset time.Duration) time.Time {
+		return time.Date(local.Year(), local.Month(), local.Day(), 0, int(offset/time.Minute), 0, 0, h.Location)
+	}
+	return at(h.Opens), at(h.Closes)
 }
 
 // Fits reports whether [start, end) lies inside one working day.

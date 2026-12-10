@@ -85,22 +85,9 @@ func (s *Service) checkStart(startsAt time.Time) error {
 // pickMaster returns the requested master when they perform the service and
 // are free, or else the first free master who performs it.
 func (s *Service) pickMaster(ctx context.Context, serviceID uuid.UUID, requested *uuid.UUID, start, end time.Time) (uuid.UUID, error) {
-	masters, err := s.masters.ListForService(ctx, serviceID)
+	candidates, err := s.candidates(ctx, serviceID, requested)
 	if err != nil {
 		return uuid.Nil, err
-	}
-
-	candidates := make([]uuid.UUID, 0, len(masters))
-	for _, m := range masters {
-		if requested == nil || m.ID == *requested {
-			candidates = append(candidates, m.ID)
-		}
-	}
-	if len(candidates) == 0 {
-		if requested != nil {
-			return uuid.Nil, apperr.New(apperr.InvalidArgument, "this master does not perform this service")
-		}
-		return uuid.Nil, apperr.New(apperr.InvalidArgument, "this service is not available")
 	}
 
 	busy, err := s.bookings.BusyIntervals(ctx, candidates, start, end)
@@ -117,6 +104,29 @@ func (s *Service) pickMaster(ctx context.Context, serviceID uuid.UUID, requested
 		}
 	}
 	return uuid.Nil, apperr.New(apperr.AlreadyExists, "this time is already taken")
+}
+
+// candidates returns the masters who may take the service: the requested one
+// when given, or all active masters who perform it.
+func (s *Service) candidates(ctx context.Context, serviceID uuid.UUID, requested *uuid.UUID) ([]uuid.UUID, error) {
+	masters, err := s.masters.ListForService(ctx, serviceID)
+	if err != nil {
+		return nil, err
+	}
+
+	ids := make([]uuid.UUID, 0, len(masters))
+	for _, m := range masters {
+		if requested == nil || m.ID == *requested {
+			ids = append(ids, m.ID)
+		}
+	}
+	if len(ids) == 0 {
+		if requested != nil {
+			return nil, apperr.New(apperr.InvalidArgument, "this master does not perform this service")
+		}
+		return nil, apperr.New(apperr.InvalidArgument, "this service is not available")
+	}
+	return ids, nil
 }
 
 // normalizeClient trims the client's details and checks them against the
