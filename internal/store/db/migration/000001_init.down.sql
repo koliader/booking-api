@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS bookings;
+DROP TABLE IF EXISTS master_services;
+DROP TABLE IF EXISTS masters;
+DROP TABLE IF EXISTS services;
+DROP EXTENSION IF EXISTS btree_gist;

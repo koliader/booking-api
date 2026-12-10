@@ -1,0 +1,86 @@
+// Package domain holds the types the service works with. It depends on
+// nothing else in the service: the store converts its rows into these, and
+// the transport converts these into responses.
+package domain
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Service is something the salon offers.
+type Service struct {
+	ID          uuid.UUID
+	Name        string
+	DurationMin int32
+	PriceCents  int32
+	// PriceFrom marks a starting price, settled in the salon.
+	PriceFrom bool
+	Active    bool
+}
+
+// Duration is how long one booking of the service takes.
+func (s Service) Duration() time.Duration {
+	return time.Duration(s.DurationMin) * time.Minute
+}
+
+// Master is a person who performs services.
+type Master struct {
+	ID     uuid.UUID
+	Name   string
+	Active bool
+	// ServiceIDs are the services the master performs.
+	ServiceIDs []uuid.UUID
+}
+
+type BookingStatus string
+
+const (
+	BookingNew       BookingStatus = "new"
+	BookingConfirmed BookingStatus = "confirmed"
+	BookingCancelled BookingStatus = "cancelled"
+)
+
+// Valid reports whether s is one of the known statuses.
+func (s BookingStatus) Valid() bool {
+	switch s {
+	case BookingNew, BookingConfirmed, BookingCancelled:
+		return true
+	}
+	return false
+}
+
+// Booking is a client's appointment with a master.
+type Booking struct {
+	ID          uuid.UUID
+	ServiceID   uuid.UUID
+	ServiceName string
+	MasterID    uuid.UUID
+	MasterName  string
+	ClientName  string
+	Phone       string
+	Comment     string
+	StartsAt    time.Time
+	EndsAt      time.Time
+	Status      BookingStatus
+	CreatedAt   time.Time
+}
+
+// NewBooking is a booking to be created; the store assigns its ID and status.
+type NewBooking struct {
+	ServiceID  uuid.UUID
+	MasterID   uuid.UUID
+	ClientName string
+	Phone      string
+	Comment    string
+	StartsAt   time.Time
+	EndsAt     time.Time
+}
+
+// Interval is the time a master is taken by a live booking.
+type Interval struct {
+	MasterID uuid.UUID
+	StartsAt time.Time
+	EndsAt   time.Time
+}
