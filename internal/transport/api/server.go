@@ -81,7 +81,7 @@ type Server struct {
 	tokens   middleware.TokenVerifier
 }
 
-func NewServer(config config.Config, deps Services) *Server {
+func NewServer(config config.Config, deps Services) (*Server, error) {
 	if config.Environment != "dev" {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -95,17 +95,36 @@ func NewServer(config config.Config, deps Services) *Server {
 		auth:     deps.Auth,
 		tokens:   deps.Tokens,
 	}
-	server.setupRouter()
-	return server
+	if err := server.setupRouter(); err != nil {
+		return nil, err
+	}
+	return server, nil
 }
 
-func (s *Server) setupRouter() {
+// Rate limits per client IP: a person booking makes a few requests; a script
+// filling the calendar or guessing the admin password makes many.
+var (
+	bookingLimit = struct {
+		every time.Duration
+		burst int
+	}{time.Minute, 5}
+	loginLimit = struct {
+		every time.Duration
+		burst int
+	}{time.Minute, 5}
+)
+
+func (s *Server) setupRouter() error {
 	router := gin.New()
 	router.ContextWithFallback = true
+	if err := router.SetTrustedProxies(config.List(s.config.TrustedProxies)); err != nil {
+		return fmt.Errorf("trusted proxies: %w", err)
+	}
 
 	// Every middleware that applies to all routes is attached here; the admin
-	// check is attached to its group below.
-	router.Use(gin.Recovery(), requestLogger(), requestTimeout(timeout), limitBody())
+	// check and the rate limits are attached per route below.
+	router.Use(gin.Recovery(), requestLogger(), corsPolicy(config.List(s.config.CORSOrigins)),
+		requestTimeout(timeout), limitBody())
 
 	router.GET("/health", s.healthz)
 
@@ -113,8 +132,8 @@ func (s *Server) setupRouter() {
 	router.GET("/services", s.listServices)
 	router.GET("/masters", s.listMasters)
 	router.GET("/slots", s.listSlots)
-	router.POST("/bookings", s.createBooking)
-	router.POST("/auth/login", s.login)
+	router.POST("/bookings", newIPLimiter(bookingLimit.every, bookingLimit.burst).middleware(), s.createBooking)
+	router.POST("/auth/login", newIPLimiter(loginLimit.every, loginLimit.burst).middleware(), s.login)
 
 	// admin
 	admin := router.Group("/").Use(middleware.NewMiddleware(s.tokens).AdminMiddleware())
@@ -128,6 +147,7 @@ func (s *Server) setupRouter() {
 	admin.PATCH("/bookings/:id/status", s.updateBookingStatus)
 
 	s.router = router
+	return nil
 }
 
 // Serve answers HTTP on address until ctx is cancelled, then stops accepting

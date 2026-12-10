@@ -1,6 +1,10 @@
 package main
 
 import (
+	// The time zone database is built in, so SALON_TIMEZONE resolves in an
+	// image without tzdata.
+	_ "time/tzdata"
+
 	"github.com/rs/zerolog/log"
 
 	"github.com/koliader/booking-api/internal/app"

@@ -1,0 +1,346 @@
+openapi: 3.1.0
+info:
+  title: booking-api
+  version: 0.1.0
+  description: |
+    Online booking for a beauty salon: the public catalogue, free slots and
+    bookings, and an admin API behind a JWT.
+
+    Times are RFC 3339. Responses are in UTC; requests may carry any offset.
+    Dates (`date`) are the salon's local date, `YYYY-MM-DD`.
+    Every error is `{"error": "<message for a person>"}`.
+servers:
+  - url: http://localhost:8090
+
+tags:
+  - name: public
+  - name: admin
+
+paths:
+  /health:
+    get:
+      tags: [public]
+      summary: Liveness and database reachability
+      responses:
+        "200": { description: Up, content: { application/json: { schema: { $ref: "#/components/schemas/Status" } } } }
+        "503": { description: The database is unreachable, content: { application/json: { schema: { $ref: "#/components/schemas/Status" } } } }
+
+  /services:
+    get:
+      tags: [public]
+      summary: Active services
+      responses:
+        "200":
+          description: Services
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Service" } } } }
+    post:
+      tags: [admin]
+      summary: Create a service
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ServiceInput" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AdminService" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /services/all:
+    get:
+      tags: [admin]
+      summary: All services, inactive included
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: Services
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AdminService" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /services/{id}:
+    put:
+      tags: [admin]
+      summary: Replace a service
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ServiceInput"
+                - type: object
+                  required: [active]
+                  properties: { active: { type: boolean } }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/AdminService" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /masters:
+    get:
+      tags: [public]
+      summary: Active masters and the active services each performs
+      responses:
+        "200":
+          description: Masters
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Master" } } } }
+    post:
+      tags: [admin]
+      summary: Create a master
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/MasterInput" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AdminMaster" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /masters/all:
+    get:
+      tags: [admin]
+      summary: All masters, inactive included
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: Masters
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AdminMaster" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /masters/{id}:
+    put:
+      tags: [admin]
+      summary: Replace a master and the services they perform
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/MasterInput"
+                - type: object
+                  required: [active]
+                  properties: { active: { type: boolean } }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/AdminMaster" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /slots:
+    get:
+      tags: [public]
+      summary: Start times at which a service can be booked on a day
+      description: |
+        Every 30 minutes, in the future, with the whole visit inside opening
+        hours and the master (or at least one master who performs the
+        service) free. A listed slot is accepted by POST /bookings unless
+        someone books it first.
+      parameters:
+        - { name: service_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: master_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: date, in: query, required: true, schema: { type: string, format: date }, example: "2026-12-11" }
+      responses:
+        "200":
+          description: Free start times, earliest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [slots]
+                properties:
+                  slots: { type: array, items: { type: string, format: date-time } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /bookings:
+    post:
+      tags: [public]
+      summary: Book a visit
+      description: Rate limited per client IP (5 per minute).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [service_id, starts_at, name, phone]
+              properties:
+                service_id: { type: string, format: uuid }
+                master_id: { type: string, format: uuid, description: Omit to get the first free master. }
+                starts_at: { type: string, format: date-time, example: "2026-12-11T10:30:00+02:00" }
+                name: { type: string, minLength: 2, maxLength: 100 }
+                phone: { type: string, example: "+359 88 812 3456" }
+                comment: { type: string, maxLength: 500 }
+      responses:
+        "201": { description: Booked, content: { application/json: { schema: { $ref: "#/components/schemas/Booking" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+    get:
+      tags: [admin]
+      summary: Bookings starting on a day, with the clients' details
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Bookings, earliest first
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AdminBooking" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /bookings/{id}/status:
+    patch:
+      tags: [admin]
+      summary: Confirm or cancel a booking
+      description: Bringing a cancelled booking back fails with 409 if its time has been taken since.
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties: { status: { $ref: "#/components/schemas/BookingStatus" } }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/AdminBooking" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /auth/login:
+    post:
+      tags: [admin]
+      summary: Sign the admin in
+      description: Rate limited per client IP (5 per minute).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, password]
+              properties:
+                login: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, expires_at]
+                properties:
+                  access_token: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+
+  parameters:
+    ID: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+
+  responses:
+    BadRequest: { description: The request is invalid; the message names the field, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Unauthorized: { description: Missing, invalid or expired token, or wrong credentials, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Forbidden: { description: The token is not an admin's, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    NotFound: { description: No such record, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Conflict: { description: The time is already taken, or the name exists, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    TooManyRequests:
+      description: Over the rate limit
+      headers: { Retry-After: { description: Seconds to wait, schema: { type: integer } } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties: { error: { type: string } }
+    Status:
+      type: object
+      required: [status]
+      properties: { status: { type: string, enum: [ok, unavailable] } }
+    Service:
+      type: object
+      required: [id, name, duration_min, price_cents, price_from]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        duration_min: { type: integer }
+        price_cents: { type: integer }
+        price_from: { type: boolean, description: The price is a starting price ("from"). }
+    AdminService:
+      allOf:
+        - $ref: "#/components/schemas/Service"
+        - { type: object, required: [active], properties: { active: { type: boolean } } }
+    ServiceInput:
+      type: object
+      required: [name, duration_min, price_cents]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        duration_min: { type: integer, minimum: 1, maximum: 480 }
+        price_cents: { type: integer, minimum: 0 }
+        price_from: { type: boolean }
+    Master:
+      type: object
+      required: [id, name, service_ids]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        service_ids: { type: array, items: { type: string, format: uuid } }
+    AdminMaster:
+      allOf:
+        - $ref: "#/components/schemas/Master"
+        - { type: object, required: [active], properties: { active: { type: boolean } } }
+    MasterInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        service_ids: { type: array, items: { type: string, format: uuid } }
+    BookingStatus: { type: string, enum: [new, confirmed, cancelled] }
+    Booking:
+      type: object
+      required: [id, service_id, service_name, master_id, master_name, starts_at, ends_at, status]
+      properties:
+        id: { type: string, format: uuid }
+        service_id: { type: string, format: uuid }
+        service_name: { type: string }
+        master_id: { type: string, format: uuid }
+        master_name: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        status: { $ref: "#/components/schemas/BookingStatus" }
+    AdminBooking:
+      allOf:
+        - $ref: "#/components/schemas/Booking"
+        - type: object
+          required: [client_name, phone, comment, created_at]
+          properties:
+            client_name: { type: string }
+            phone: { type: string }
+            comment: { type: string }
+            created_at: { type: string, format: date-time }

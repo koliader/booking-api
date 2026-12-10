@@ -9,13 +9,20 @@ DB_URL := postgresql://root:secret@127.0.0.1:5435/booking?sslmode=disable
 # A separate database for the integration tests, so they never touch dev data.
 TEST_DB_URL := postgresql://root:secret@127.0.0.1:5435/booking_test?sslmode=disable
 
-.PHONY: env db-up db-stop db-reset migrate-up migrate-down test-db sqlc run build test lint
+.PHONY: env up down db-up db-stop db-reset migrate-up migrate-down test-db sqlc run build test lint
 
 # Creates app.env from app.env.example; never overwrites.
 env: app.env
 
 app.env: | app.env.example
 	cp app.env.example $@
+
+# The whole stack in containers: Postgres, migrations, then the API on :8090.
+up: env
+	$(COMPOSE) --profile app up -d --build --wait api
+
+down:
+	$(COMPOSE) --profile app down
 
 db-up:
 	$(COMPOSE) up -d --wait postgres
