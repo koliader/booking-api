@@ -11,7 +11,34 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/koliader/booking-api/internal/config"
+	"github.com/koliader/booking-api/internal/domain"
+	bookings_service "github.com/koliader/booking-api/internal/service/bookings"
+	"github.com/koliader/booking-api/internal/transport/api/validator"
 )
+
+// The business logic the handlers call into. Each is the slice of a service
+// this transport uses; requests and responses are converted here.
+
+type ServicesService interface {
+	ListActive(ctx context.Context) ([]domain.Service, error)
+}
+
+type MastersService interface {
+	ListActive(ctx context.Context) ([]domain.Master, error)
+}
+
+type BookingsService interface {
+	Create(ctx context.Context, p bookings_service.CreateParams) (domain.Booking, error)
+}
+
+// Services groups what NewServer needs, so adding one is not a signature change
+// at every call site.
+type Services struct {
+	Services ServicesService
+	Masters  MastersService
+	Bookings BookingsService
+	Health   HealthCheck
+}
 
 // timeout bounds a whole request, database calls included.
 const timeout = 15 * time.Second
@@ -24,16 +51,26 @@ const shutdownTimeout = 20 * time.Second
 type HealthCheck func(ctx context.Context) error
 
 type Server struct {
-	router *gin.Engine
-	config config.Config
-	health HealthCheck
+	router   *gin.Engine
+	config   config.Config
+	health   HealthCheck
+	services ServicesService
+	masters  MastersService
+	bookings BookingsService
 }
 
-func NewServer(config config.Config, health HealthCheck) *Server {
+func NewServer(config config.Config, deps Services) *Server {
 	if config.Environment != "dev" {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	server := &Server{config: config, health: health}
+	validator.Setup()
+	server := &Server{
+		config:   config,
+		health:   deps.Health,
+		services: deps.Services,
+		masters:  deps.Masters,
+		bookings: deps.Bookings,
+	}
 	server.setupRouter()
 	return server
 }
@@ -44,9 +81,14 @@ func (s *Server) setupRouter() {
 
 	// Every middleware that applies to all routes is attached here; the admin
 	// check is attached per group.
-	router.Use(gin.Recovery(), requestLogger(), requestTimeout(timeout))
+	router.Use(gin.Recovery(), requestLogger(), requestTimeout(timeout), limitBody())
 
 	router.GET("/health", s.healthz)
+
+	// public
+	router.GET("/services", s.listServices)
+	router.GET("/masters", s.listMasters)
+	router.POST("/bookings", s.createBooking)
 
 	s.router = router
 }
