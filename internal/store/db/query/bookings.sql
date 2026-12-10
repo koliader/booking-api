@@ -1,0 +1,35 @@
+-- name: CreateBooking :one
+INSERT INTO bookings (service_id, master_id, client_name, phone, comment, starts_at, ends_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id;
+
+-- name: GetBooking :one
+SELECT b.*, s.name AS service_name, m.name AS master_name
+FROM bookings b
+JOIN services s ON s.id = b.service_id
+JOIN masters m ON m.id = b.master_id
+WHERE b.id = $1;
+
+-- name: ListBookings :many
+-- Bookings starting in [from, to), earliest first.
+SELECT b.*, s.name AS service_name, m.name AS master_name
+FROM bookings b
+JOIN services s ON s.id = b.service_id
+JOIN masters m ON m.id = b.master_id
+WHERE b.starts_at >= sqlc.arg(from_time) AND b.starts_at < sqlc.arg(to_time)
+ORDER BY b.starts_at, m.name;
+
+-- name: UpdateBookingStatus :one
+UPDATE bookings
+SET status = $2
+WHERE id = $1
+RETURNING id;
+
+-- name: ListBusyIntervals :many
+-- Live bookings of the given masters that overlap [from, to).
+SELECT master_id, starts_at, ends_at
+FROM bookings
+WHERE master_id = ANY(sqlc.arg(master_ids)::uuid[])
+  AND status <> 'cancelled'
+  AND tstzrange(starts_at, ends_at) && tstzrange(sqlc.arg(from_time)::timestamptz, sqlc.arg(to_time)::timestamptz)
+ORDER BY master_id, starts_at;
