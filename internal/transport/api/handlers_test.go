@@ -124,7 +124,7 @@ func newTestServer(bookings *fakeBookings) *Server {
 }
 
 func newTestServerWith(services *fakeServices, bookings *fakeBookings) *Server {
-	return NewServer(config.Config{Environment: "test"}, Services{
+	return mustServer(config.Config{Environment: "test"}, Services{
 		Services: services,
 		Masters:  &fakeMasters{list: []domain.Master{}},
 		Bookings: bookings,
@@ -279,4 +279,13 @@ func TestCreateBookingServiceErrors(t *testing.T) {
 
 func quote(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+}
+
+// mustServer is NewServer for a configuration known to be valid.
+func mustServer(cfg config.Config, deps Services) *Server {
+	s, err := NewServer(cfg, deps)
+	if err != nil {
+		panic(err)
+	}
+	return s
 }

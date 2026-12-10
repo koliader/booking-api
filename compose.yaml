@@ -1,8 +1,12 @@
-# Local Postgres for development and integration tests. Run it through the
-# Makefile: make db-up | make db-stop | make db-reset.
+# Postgres alone for development and integration tests:
+#   make db-up | make db-stop | make db-reset
+# The whole stack, built from this repository (migrations, then the API):
+#   make up | make down
 # The password is a local development placeholder, never used outside this machine.
 
 name: booking-api
+
+x-db-source: &db-source postgresql://root:secret@postgres:5432/booking?sslmode=disable
 
 services:
   postgres:
@@ -20,6 +24,33 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+    restart: unless-stopped
+
+  migrate:
+    profiles: [app]
+    build: .
+    image: booking-api:dev
+    command: ["migrate", "-path", "/app/migration", "-database", *db-source, "up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    profiles: [app]
+    image: booking-api:dev
+    # Built by the migrate service above; never pulled.
+    pull_policy: never
+    # Token key, admin login and hash, hours and CORS come from app.env; the
+    # values below are the ones that differ inside the container.
+    env_file: app.env
+    environment:
+      ENVIRONMENT: docker
+      DB_SOURCE: *db-source
+      SERVER_ADDRESS: 0.0.0.0:8080
+    ports: ["127.0.0.1:8090:8080"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:

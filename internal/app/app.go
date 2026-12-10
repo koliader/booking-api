@@ -51,7 +51,7 @@ func Run(cfg config.Config) error {
 	masterRepo := db.NewPostgresMasterRepository(store)
 	bookingRepo := db.NewPostgresBookingRepository(store)
 
-	server := api.NewServer(cfg, api.Services{
+	server, err := api.NewServer(cfg, api.Services{
 		Services: services_service.NewService(serviceRepo),
 		Masters:  masters_service.NewService(masterRepo),
 		Bookings: bookings_service.NewService(bookingRepo, serviceRepo, masterRepo, hours),
@@ -63,6 +63,9 @@ func Run(cfg config.Config) error {
 		Tokens: tokenMaker,
 		Health: connPool.Ping,
 	})
+	if err != nil {
+		return fmt.Errorf("cannot create server: %w", err)
+	}
 	if err := server.Serve(ctx, cfg.ServerAddress); err != nil {
 		return fmt.Errorf("cannot serve: %w", err)
 	}

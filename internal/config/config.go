@@ -31,6 +31,24 @@ type Config struct {
 	// (go run ./cmd/hash-password).
 	AdminLogin        string `mapstructure:"ADMIN_LOGIN"`
 	AdminPasswordHash string `mapstructure:"ADMIN_PASSWORD_HASH"`
+	// Comma-separated origins allowed to call the API from a browser, e.g. the
+	// salon site. Empty: no cross-origin access.
+	CORSOrigins string `mapstructure:"CORS_ORIGINS" config:"optional"`
+	// Comma-separated IPs or CIDRs of the reverse proxies in front of the API,
+	// whose X-Forwarded-For is believed. Empty: the client IP is the peer
+	// address, and the header is ignored, so it cannot dodge the rate limit.
+	TrustedProxies string `mapstructure:"TRUSTED_PROXIES" config:"optional"`
+}
+
+// List splits a comma-separated value, dropping blanks.
+func List(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // Load reads the configuration from the environment inside a container and
