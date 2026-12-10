@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 )
@@ -23,6 +24,13 @@ type Config struct {
 	SalonTimezone string `mapstructure:"SALON_TIMEZONE"`
 	OpensAt       string `mapstructure:"OPENS_AT"`
 	ClosesAt      string `mapstructure:"CLOSES_AT"`
+	// HS256 signing key of the admin tokens, at least 32 characters.
+	TokenKey            string        `mapstructure:"TOKEN_KEY"`
+	AccessTokenDuration time.Duration `mapstructure:"ACCESS_TOKEN_DURATION"`
+	// The one admin account: a login and the argon2id hash of its password
+	// (go run ./cmd/hash-password).
+	AdminLogin        string `mapstructure:"ADMIN_LOGIN"`
+	AdminPasswordHash string `mapstructure:"ADMIN_PASSWORD_HASH"`
 }
 
 // Load reads the configuration from the environment inside a container and

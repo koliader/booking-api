@@ -15,21 +15,51 @@ import (
 	"github.com/koliader/booking-api/internal/apperr"
 	"github.com/koliader/booking-api/internal/config"
 	"github.com/koliader/booking-api/internal/domain"
+	auth_service "github.com/koliader/booking-api/internal/service/auth"
 	bookings_service "github.com/koliader/booking-api/internal/service/bookings"
+	masters_service "github.com/koliader/booking-api/internal/service/masters"
+	services_service "github.com/koliader/booking-api/internal/service/services"
+	"github.com/koliader/booking-api/internal/token"
 )
 
-type fakeServices struct{ list []domain.Service }
+type fakeServices struct {
+	list    []domain.Service
+	created *services_service.CreateParams
+	updated *services_service.UpdateParams
+}
 
-func (f fakeServices) ListActive(context.Context) ([]domain.Service, error) { return f.list, nil }
+func (f *fakeServices) ListActive(context.Context) ([]domain.Service, error) { return f.list, nil }
+func (f *fakeServices) ListAll(context.Context) ([]domain.Service, error)    { return f.list, nil }
+
+func (f *fakeServices) Create(_ context.Context, p services_service.CreateParams) (domain.Service, error) {
+	f.created = &p
+	return domain.Service{ID: uuid.New(), Name: p.Name, DurationMin: p.DurationMin, PriceCents: p.PriceCents, Active: true}, nil
+}
+
+func (f *fakeServices) Update(_ context.Context, p services_service.UpdateParams) (domain.Service, error) {
+	f.updated = &p
+	return domain.Service{ID: p.ID, Name: p.Name, DurationMin: p.DurationMin, PriceCents: p.PriceCents, Active: p.Active}, nil
+}
 
 type fakeMasters struct{ list []domain.Master }
 
-func (f fakeMasters) ListActive(context.Context) ([]domain.Master, error) { return f.list, nil }
+func (f *fakeMasters) ListActive(context.Context) ([]domain.Master, error) { return f.list, nil }
+func (f *fakeMasters) ListAll(context.Context) ([]domain.Master, error)    { return f.list, nil }
+
+func (f *fakeMasters) Create(_ context.Context, p masters_service.CreateParams) (domain.Master, error) {
+	return domain.Master{ID: uuid.New(), Name: p.Name, Active: true, ServiceIDs: p.ServiceIDs}, nil
+}
+
+func (f *fakeMasters) Update(_ context.Context, p masters_service.UpdateParams) (domain.Master, error) {
+	return domain.Master{ID: p.ID, Name: p.Name, Active: p.Active, ServiceIDs: p.ServiceIDs}, nil
+}
 
 type fakeBookings struct {
-	got    *bookings_service.CreateParams
-	result domain.Booking
-	err    error
+	got       *bookings_service.CreateParams
+	result    domain.Booking
+	err       error
+	listDate  string
+	newStatus domain.BookingStatus
 }
 
 func (f *fakeBookings) Create(_ context.Context, p bookings_service.CreateParams) (domain.Booking, error) {
@@ -37,22 +67,73 @@ func (f *fakeBookings) Create(_ context.Context, p bookings_service.CreateParams
 	return f.result, f.err
 }
 
+func (f *fakeBookings) ListDay(_ context.Context, date string) ([]domain.Booking, error) {
+	f.listDate = date
+	return []domain.Booking{f.result}, f.err
+}
+
+func (f *fakeBookings) UpdateStatus(_ context.Context, id uuid.UUID, status domain.BookingStatus) (domain.Booking, error) {
+	f.newStatus = status
+	b := f.result
+	b.ID, b.Status = id, status
+	return b, f.err
+}
+
+type fakeAuth struct{}
+
+// Login accepts admin / right-password.
+func (fakeAuth) Login(_ context.Context, login, password string) (auth_service.Token, error) {
+	if login != "admin" || password != "right-password" {
+		return auth_service.Token{}, apperr.New(apperr.Unauthenticated, "invalid login or password")
+	}
+	return auth_service.Token{AccessToken: "issued-token", ExpiresAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)}, nil
+}
+
+// fakeTokens accepts "admin-token" as an admin and "client-token" as a
+// non-admin role, and rejects everything else.
+type fakeTokens struct{}
+
+func (fakeTokens) VerifyToken(t string) (*token.Payload, error) {
+	switch t {
+	case "admin-token":
+		return &token.Payload{Role: token.RoleAdmin}, nil
+	case "client-token":
+		return &token.Payload{Role: "CLIENT"}, nil
+	}
+	return nil, token.ErrInvalidToken
+}
+
 func newTestServer(bookings *fakeBookings) *Server {
+	return newTestServerWith(&fakeServices{list: []domain.Service{{
+		ID: uuid.MustParse("11111111-1111-1111-1111-111111111111"), Name: "Педикюр",
+		DurationMin: 60, PriceCents: 2300, Active: true,
+	}}}, bookings)
+}
+
+func newTestServerWith(services *fakeServices, bookings *fakeBookings) *Server {
 	return NewServer(config.Config{Environment: "test"}, Services{
-		Services: fakeServices{list: []domain.Service{{
-			ID: uuid.MustParse("11111111-1111-1111-1111-111111111111"), Name: "Педикюр",
-			DurationMin: 60, PriceCents: 2300, Active: true,
-		}}},
-		Masters:  fakeMasters{list: []domain.Master{}},
+		Services: services,
+		Masters:  &fakeMasters{list: []domain.Master{}},
 		Bookings: bookings,
+		Auth:     fakeAuth{},
+		Tokens:   fakeTokens{},
 		Health:   func(context.Context) error { return nil },
 	})
 }
 
 func do(s *Server, method, path, body string) *httptest.ResponseRecorder {
+	return doAs(s, "", method, path, body)
+}
+
+// doAs sends the request with "Authorization: Bearer <accessToken>" when the
+// token is not empty.
+func doAs(s *Server, accessToken, method, path, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	if accessToken != "" {
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+	}
 	s.router.ServeHTTP(rec, req)
 	return rec
 }
