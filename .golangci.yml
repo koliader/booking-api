@@ -1,0 +1,27 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - revive
+    - unused
+    - ineffassign
+  exclusions:
+    generated: strict
+    rules:
+      # Doc comments on every exported name: packages are internal/
+      # with no outside readers, so these are left to judgement, not the linter.
+      - linters: [revive]
+        text: "^(exported|package-comments):"
+
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    generated: strict

@@ -1,0 +1,26 @@
+# Local Postgres for development and integration tests. Run it through the
+# Makefile: make db-up | make db-stop | make db-reset.
+# The password is a local development placeholder, never used outside this machine.
+
+name: booking-api
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: booking
+    # 5435: tellmi's stack already takes 5434 on the host.
+    ports: ["127.0.0.1:5435:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "root", "-d", "booking"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  pgdata:

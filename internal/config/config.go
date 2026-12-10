@@ -1,0 +1,102 @@
+// Package config loads the service configuration.
+//
+// Every field is required: loading fails when one is left at its zero value,
+// so a missing variable stops the service at startup instead of running with
+// an empty address or key. A field that may legitimately be empty is tagged
+// `config:"optional"`.
+package config
+
+import (
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+
+	"github.com/spf13/viper"
+)
+
+type Config struct {
+	DBSource      string `mapstructure:"DB_SOURCE"`
+	ServerAddress string `mapstructure:"SERVER_ADDRESS"`
+	Environment   string `mapstructure:"ENVIRONMENT"`
+}
+
+// Load reads the configuration from the environment inside a container and
+// from app.env in path otherwise; environment variables override app.env.
+func Load(path string) (Config, error) {
+	var cfg Config
+	if isContainer() {
+		return cfg, loadEnv(&cfg)
+	}
+	return cfg, loadFile(path, &cfg)
+}
+
+func isContainer() bool {
+	switch os.Getenv("ENVIRONMENT") {
+	case "docker", "production":
+		return true
+	}
+	return false
+}
+
+func loadFile(path string, cfg *Config) error {
+	v := viper.New()
+	v.AddConfigPath(path)
+	v.SetConfigName("app")
+	v.SetConfigType("env")
+	v.AutomaticEnv()
+
+	if err := v.ReadInConfig(); err != nil {
+		return fmt.Errorf("read app.env: %w", err)
+	}
+	if err := v.Unmarshal(cfg); err != nil {
+		return err
+	}
+	return checkRequired(cfg)
+}
+
+// loadEnv reads only the environment. viper's AutomaticEnv does not apply to
+// Unmarshal for keys it has never seen, so every key is set explicitly.
+func loadEnv(cfg *Config) error {
+	v := viper.New()
+	for _, key := range configKeys(cfg) {
+		v.Set(key, os.Getenv(key))
+	}
+	if err := v.Unmarshal(cfg); err != nil {
+		return err
+	}
+	return checkRequired(cfg)
+}
+
+func checkRequired(cfg *Config) error {
+	val := reflect.ValueOf(cfg).Elem()
+	t := val.Type()
+	var missing []string
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if field.Tag.Get("config") == "optional" || !val.Field(i).IsZero() {
+			continue
+		}
+		missing = append(missing, keyOf(field))
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("missing required config: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+func configKeys(cfg *Config) []string {
+	t := reflect.TypeOf(cfg).Elem()
+	keys := make([]string, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		keys = append(keys, keyOf(t.Field(i)))
+	}
+	return keys
+}
+
+func keyOf(field reflect.StructField) string {
+	if tag := field.Tag.Get("mapstructure"); tag != "" {
+		return tag
+	}
+	return field.Name
+}

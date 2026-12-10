@@ -1,0 +1,4 @@
+app.env
+/bin/
+*.test
+coverage.out
