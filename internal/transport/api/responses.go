@@ -73,3 +73,43 @@ func mapSlice[T, R any](items []T, f func(T) R) []R {
 	}
 	return out
 }
+
+// Admin views: what the public sees plus the state the public does not.
+
+type adminServiceResponse struct {
+	serviceResponse
+	Active bool `json:"active"`
+}
+
+func newAdminServiceResponse(s domain.Service) adminServiceResponse {
+	return adminServiceResponse{serviceResponse: newServiceResponse(s), Active: s.Active}
+}
+
+type adminMasterResponse struct {
+	masterResponse
+	Active bool `json:"active"`
+}
+
+func newAdminMasterResponse(m domain.Master) adminMasterResponse {
+	return adminMasterResponse{masterResponse: newMasterResponse(m), Active: m.Active}
+}
+
+// adminBookingResponse adds the client's contact details, which only the
+// salon may read.
+type adminBookingResponse struct {
+	bookingConfirmation
+	ClientName string    `json:"client_name"`
+	Phone      string    `json:"phone"`
+	Comment    string    `json:"comment"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func newAdminBookingResponse(b domain.Booking) adminBookingResponse {
+	return adminBookingResponse{
+		bookingConfirmation: newBookingConfirmation(b),
+		ClientName:          b.ClientName,
+		Phone:               b.Phone,
+		Comment:             b.Comment,
+		CreatedAt:           b.CreatedAt.UTC(),
+	}
+}

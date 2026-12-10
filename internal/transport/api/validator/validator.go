@@ -10,20 +10,22 @@ import (
 )
 
 // Setup makes validation errors name fields as the client sent them
-// ("service_id", not "ServiceID"), and rejects JSON fields the request type
+// ("service_id", not "ServiceID"; query parameters by their form tag), and rejects JSON fields the request type
 // does not declare, so a typo in a field name is an error, not a silent drop.
 // It changes gin's global binding engine: call it once, before serving.
 func Setup() {
 	binding.EnableDecoderDisallowUnknownFields = true
 	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
-		v.RegisterTagNameFunc(jsonName)
+		v.RegisterTagNameFunc(clientName)
 	}
 }
 
-func jsonName(field reflect.StructField) string {
-	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-	if name == "-" || name == "" {
-		return field.Name
+func clientName(field reflect.StructField) string {
+	for _, tag := range []string{"json", "form"} {
+		name, _, _ := strings.Cut(field.Tag.Get(tag), ",")
+		if name != "" && name != "-" {
+			return name
+		}
 	}
-	return name
+	return field.Name
 }

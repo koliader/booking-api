@@ -9,10 +9,15 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/koliader/booking-api/internal/config"
 	"github.com/koliader/booking-api/internal/domain"
+	auth_service "github.com/koliader/booking-api/internal/service/auth"
 	bookings_service "github.com/koliader/booking-api/internal/service/bookings"
+	masters_service "github.com/koliader/booking-api/internal/service/masters"
+	services_service "github.com/koliader/booking-api/internal/service/services"
+	"github.com/koliader/booking-api/internal/transport/api/middleware"
 	"github.com/koliader/booking-api/internal/transport/api/validator"
 )
 
@@ -21,14 +26,26 @@ import (
 
 type ServicesService interface {
 	ListActive(ctx context.Context) ([]domain.Service, error)
+	ListAll(ctx context.Context) ([]domain.Service, error)
+	Create(ctx context.Context, p services_service.CreateParams) (domain.Service, error)
+	Update(ctx context.Context, p services_service.UpdateParams) (domain.Service, error)
 }
 
 type MastersService interface {
 	ListActive(ctx context.Context) ([]domain.Master, error)
+	ListAll(ctx context.Context) ([]domain.Master, error)
+	Create(ctx context.Context, p masters_service.CreateParams) (domain.Master, error)
+	Update(ctx context.Context, p masters_service.UpdateParams) (domain.Master, error)
 }
 
 type BookingsService interface {
 	Create(ctx context.Context, p bookings_service.CreateParams) (domain.Booking, error)
+	ListDay(ctx context.Context, date string) ([]domain.Booking, error)
+	UpdateStatus(ctx context.Context, id uuid.UUID, status domain.BookingStatus) (domain.Booking, error)
+}
+
+type AuthService interface {
+	Login(ctx context.Context, login, password string) (auth_service.Token, error)
 }
 
 // Services groups what NewServer needs, so adding one is not a signature change
@@ -37,6 +54,8 @@ type Services struct {
 	Services ServicesService
 	Masters  MastersService
 	Bookings BookingsService
+	Auth     AuthService
+	Tokens   middleware.TokenVerifier
 	Health   HealthCheck
 }
 
@@ -57,6 +76,8 @@ type Server struct {
 	services ServicesService
 	masters  MastersService
 	bookings BookingsService
+	auth     AuthService
+	tokens   middleware.TokenVerifier
 }
 
 func NewServer(config config.Config, deps Services) *Server {
@@ -70,6 +91,8 @@ func NewServer(config config.Config, deps Services) *Server {
 		services: deps.Services,
 		masters:  deps.Masters,
 		bookings: deps.Bookings,
+		auth:     deps.Auth,
+		tokens:   deps.Tokens,
 	}
 	server.setupRouter()
 	return server
@@ -80,7 +103,7 @@ func (s *Server) setupRouter() {
 	router.ContextWithFallback = true
 
 	// Every middleware that applies to all routes is attached here; the admin
-	// check is attached per group.
+	// check is attached to its group below.
 	router.Use(gin.Recovery(), requestLogger(), requestTimeout(timeout), limitBody())
 
 	router.GET("/health", s.healthz)
@@ -89,6 +112,18 @@ func (s *Server) setupRouter() {
 	router.GET("/services", s.listServices)
 	router.GET("/masters", s.listMasters)
 	router.POST("/bookings", s.createBooking)
+	router.POST("/auth/login", s.login)
+
+	// admin
+	admin := router.Group("/").Use(middleware.NewMiddleware(s.tokens).AdminMiddleware())
+	admin.GET("/services/all", s.listAllServices)
+	admin.POST("/services", s.createService)
+	admin.PUT("/services/:id", s.updateService)
+	admin.GET("/masters/all", s.listAllMasters)
+	admin.POST("/masters", s.createMaster)
+	admin.PUT("/masters/:id", s.updateMaster)
+	admin.GET("/bookings", s.listBookings)
+	admin.PATCH("/bookings/:id/status", s.updateBookingStatus)
 
 	s.router = router
 }
