@@ -15,7 +15,7 @@ import (
 )
 
 func newBookingRepo() *db.PostgresBookingRepository {
-	return db.NewPostgresBookingRepository(testStore)
+	return db.NewPostgresBookingRepository(testStore, nil)
 }
 
 func newBooking(f fixture, startsAt time.Time) domain.NewBooking {

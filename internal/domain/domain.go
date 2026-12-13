@@ -84,3 +84,14 @@ type Interval struct {
 	StartsAt time.Time
 	EndsAt   time.Time
 }
+
+// Event is a change to be announced to the webhook receiver.
+type Event struct {
+	// ID is the same on every attempt: the receiver drops repeats by it.
+	ID   uuid.UUID
+	Type string
+	// Payload is the request body, fixed when the event is recorded.
+	Payload []byte
+	// Attempt numbers the delivery attempt the event was claimed for, from 1.
+	Attempt int32
+}

@@ -12,17 +12,24 @@ import (
 
 const bookingNotFound = "booking not found"
 
+// BookingEventFunc describes a new booking as an event for the outbox.
+type BookingEventFunc func(domain.Booking) (domain.Event, error)
+
 type PostgresBookingRepository struct {
-	store *sqlc.Store
+	store     *sqlc.Store
+	onCreated BookingEventFunc
 }
 
-func NewPostgresBookingRepository(store *sqlc.Store) *PostgresBookingRepository {
-	return &PostgresBookingRepository{store: store}
+// NewPostgresBookingRepository returns the repository. With onCreated, every
+// new booking records the event it returns; nil records nothing.
+func NewPostgresBookingRepository(store *sqlc.Store, onCreated BookingEventFunc) *PostgresBookingRepository {
+	return &PostgresBookingRepository{store: store, onCreated: onCreated}
 }
 
 // Create stores a booking with status new. A booking overlapping a live one
 // of the same master is rejected by the database, also under concurrent
-// requests, as apperr.AlreadyExists.
+// requests, as apperr.AlreadyExists. The booking and its event are committed
+// together or not at all.
 func (r *PostgresBookingRepository) Create(ctx context.Context, b domain.NewBooking) (domain.Booking, error) {
 	var created domain.Booking
 	err := r.store.ExecTx(ctx, func(q *sqlc.Queries) error {
@@ -43,7 +50,14 @@ func (r *PostgresBookingRepository) Create(ctx context.Context, b domain.NewBook
 			return err
 		}
 		created = toBooking(sqlc.ListBookingsRow(row))
-		return nil
+		if r.onCreated == nil {
+			return nil
+		}
+		event, err := r.onCreated(created)
+		if err != nil {
+			return err
+		}
+		return insertEvent(ctx, q, event)
 	})
 	if err != nil {
 		return domain.Booking{}, translate(err, "create booking", bookingNotFound)

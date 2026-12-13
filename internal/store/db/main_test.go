@@ -17,7 +17,11 @@ import (
 )
 
 // testStore is nil when TEST_DB_SOURCE is unset; every test then skips.
-var testStore *sqlc.Store
+// testPool is the same database, for what the repositories do not expose.
+var (
+	testStore *sqlc.Store
+	testPool  *pgxpool.Pool
+)
 
 // TestMain connects to the migrated test database (make test-db). Tests never
 // clean up: each one creates rows with unique names, so they do not see each
@@ -29,14 +33,15 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 
-	connPool, err := pgxpool.New(context.Background(), dsn)
+	var err error
+	testPool, err = pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		fmt.Println("cannot connect to test db:", err)
 		os.Exit(1)
 	}
-	testStore = sqlc.NewStore(connPool)
+	testStore = sqlc.NewStore(testPool)
 	code := m.Run()
-	connPool.Close()
+	testPool.Close()
 	os.Exit(code)
 }
 

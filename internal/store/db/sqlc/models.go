@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Booking struct {
@@ -33,6 +34,18 @@ type Master struct {
 type MasterService struct {
 	MasterID  uuid.UUID `json:"master_id"`
 	ServiceID uuid.UUID `json:"service_id"`
+}
+
+type Outbox struct {
+	ID            uuid.UUID          `json:"id"`
+	EventType     string             `json:"event_type"`
+	Payload       []byte             `json:"payload"`
+	Status        string             `json:"status"`
+	Attempts      int32              `json:"attempts"`
+	NextAttemptAt time.Time          `json:"next_attempt_at"`
+	LastError     string             `json:"last_error"`
+	CreatedAt     time.Time          `json:"created_at"`
+	DeliveredAt   pgtype.Timestamptz `json:"delivered_at"`
 }
 
 type Service struct {

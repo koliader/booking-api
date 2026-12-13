@@ -49,7 +49,7 @@ func Run(cfg config.Config) error {
 
 	serviceRepo := db.NewPostgresServiceRepository(store)
 	masterRepo := db.NewPostgresMasterRepository(store)
-	bookingRepo := db.NewPostgresBookingRepository(store)
+	bookingRepo := db.NewPostgresBookingRepository(store, nil)
 
 	server, err := api.NewServer(cfg, api.Services{
 		Services: services_service.NewService(serviceRepo),
