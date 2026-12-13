@@ -18,6 +18,10 @@ with the router.
   performs the service and is free.
 - **Clients' details stay private.** Public responses carry no names or
   phone numbers; only the admin routes do.
+- **A booking is announced, or it does not exist.** With the webhook on, the
+  `booking.created` event is stored in the booking's own transaction and
+  delivered afterwards, at least once. A receiver that is down does not slow
+  or break `POST /bookings`. See [Webhook](#webhook).
 - **Abuse is bounded.** `POST /bookings` and `POST /auth/login` allow 5
   requests a minute per client IP, then answer 429 with `Retry-After`.
 
@@ -37,12 +41,13 @@ internal/store/db            Postgres repositories over sqlc; they own their
                              transactions and turn pg errors into apperr codes
 internal/store/db/migration  golang-migrate migrations (schema, demo seed)
 internal/transport/api       Gin: handlers, middleware, error mapping
+internal/transport/webhook   the event of a new booking, its signed delivery
 internal/token               JWT (HS256) maker and verifier
 internal/apperr              error codes shared by the layers
 ```
 
 Services are tested on in-memory fakes of their repositories; the
-repositories, against a real Postgres.
+repositories and the webhook dispatcher, against a real Postgres.
 
 ## Run locally
 
@@ -99,10 +104,75 @@ Repository tests are skipped when `TEST_DB_SOURCE` is empty; `make test` sets it
 | `ADMIN_LOGIN`, `ADMIN_PASSWORD_HASH` | the admin; the hash from `go run ./cmd/hash-password` |
 | `CORS_ORIGINS` | optional; browser origins allowed to call the API, comma-separated |
 | `TRUSTED_PROXIES` | optional; reverse proxies whose `X-Forwarded-For` is trusted |
+| `WEBHOOK_URL` | optional; where new bookings are announced, an absolute http(s) URL |
+| `WEBHOOK_SECRET` | the signing key, at least 32 characters (`openssl rand -hex 32`); set it together with `WEBHOOK_URL`, or neither |
 
 In deployment, set your own `TOKEN_KEY` and admin password: the ones in
 `app.env.example` are public. Behind a reverse proxy, set `TRUSTED_PROXIES`,
 or every client shares the proxy's rate limit.
+
+## Webhook
+
+With `WEBHOOK_URL` and `WEBHOOK_SECRET` set, every new booking is sent there:
+
+```http
+POST /webhook/bookings HTTP/1.1
+Content-Type: application/json
+X-Webhook-Id: 5f0c7c1e-9d0a-4f0e-8a57-1f1f5c0a9b11
+X-Webhook-Timestamp: 1796889601
+X-Webhook-Signature: <hex HMAC-SHA256 of "<timestamp>.<raw body>">
+
+{
+  "id": "5f0c7c1e-9d0a-4f0e-8a57-1f1f5c0a9b11",
+  "type": "booking.created",
+  "occurred_at": "2026-12-10T08:00:00.123456Z",
+  "data": {
+    "booking_id": "0b0f3a52-52a5-4a0e-b0ad-7a1f3c1c2d33",
+    "client_name": "Ивана Примерова",
+    "phone": "+359 88 000 0001",
+    "comment": "",
+    "service": "Дамско подстригване",
+    "master": "Мария",
+    "starts_at": "2026-12-11T08:00:00Z",
+    "ends_at": "2026-12-11T08:45:00Z",
+    "timezone": "Europe/Sofia"
+  }
+}
+```
+
+The body is shown indented; it is sent compact, and the signature covers the
+bytes as sent.
+
+What a receiver should do:
+
+- compute the signature over the raw body, before parsing it, and compare in
+  constant time;
+- refuse a timestamp more than a few minutes old. Each attempt is signed anew,
+  so an honest retry always has a fresh one;
+- remember `X-Webhook-Id` and ignore repeats. The id and the body are the same
+  on every attempt. Delivery is at least once: an answer lost on the way back
+  means the event comes again;
+- answer 2xx within 15 seconds, once the event is safely handled.
+
+Anything but a 2xx is a failure, redirects included (they are not followed).
+Failed events are retried after 10 seconds, then twice as long each time, up to
+30 minutes, with jitter. After 25 attempts, 4 to 9 hours, the event becomes
+`failed`: an error is logged and the row stays in the `outbox` table. To send
+failed events again:
+
+```sql
+SELECT id, created_at, last_error FROM outbox WHERE status = 'failed';
+UPDATE outbox SET status = 'pending', attempts = 0, next_attempt_at = now() WHERE status = 'failed';
+```
+
+Events go out one at a time per instance. Several instances share the work: a
+claimed event is leased for a minute, so two do not send it at once, and one
+left by a crashed instance is picked up by another. Order is not guaranteed.
+
+Events carry names and phone numbers. Delivered ones are deleted after 7 days;
+failed ones wait for a person, so check on them. Logs carry only event ids and
+the reason of a failure. Turning the webhook off stops recording and sending;
+events still pending stay until it is turned on again.
 
 ## Image
 
