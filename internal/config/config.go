@@ -3,11 +3,14 @@
 // Every field is required: loading fails when one is left at its zero value,
 // so a missing variable stops the service at startup instead of running with
 // an empty address or key. A field that may legitimately be empty is tagged
-// `config:"optional"`.
+// `config:"optional"`. The webhook settings are also checked against each
+// other, so a half-configured webhook stops the service too.
 package config
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -38,6 +41,19 @@ type Config struct {
 	// whose X-Forwarded-For is believed. Empty: the client IP is the peer
 	// address, and the header is ignored, so it cannot dodge the rate limit.
 	TrustedProxies string `mapstructure:"TRUSTED_PROXIES" config:"optional"`
+	// Where new bookings are announced, and the HMAC-SHA256 key the requests
+	// are signed with (at least 32 characters). Set both, or neither to turn
+	// the webhook off.
+	WebhookURL    string `mapstructure:"WEBHOOK_URL" config:"optional"`
+	WebhookSecret string `mapstructure:"WEBHOOK_SECRET" config:"optional"`
+}
+
+// minWebhookSecretSize is the key length below which a key can be guessed.
+const minWebhookSecretSize = 32
+
+// WebhookEnabled reports whether new bookings are announced to a receiver.
+func (c Config) WebhookEnabled() bool {
+	return c.WebhookURL != ""
 }
 
 // List splits a comma-separated value, dropping blanks.
@@ -76,13 +92,21 @@ func loadFile(path string, cfg *Config) error {
 	v.SetConfigType("env")
 	v.AutomaticEnv()
 
+	// AutomaticEnv alone overrides only the keys app.env has; binding each one
+	// also reads an optional variable that is set only in the environment.
+	for _, key := range configKeys(cfg) {
+		if err := v.BindEnv(key); err != nil {
+			return err
+		}
+	}
+
 	if err := v.ReadInConfig(); err != nil {
 		return fmt.Errorf("read app.env: %w", err)
 	}
 	if err := v.Unmarshal(cfg); err != nil {
 		return err
 	}
-	return checkRequired(cfg)
+	return check(cfg)
 }
 
 // loadEnv reads only the environment. viper's AutomaticEnv does not apply to
@@ -95,7 +119,36 @@ func loadEnv(cfg *Config) error {
 	if err := v.Unmarshal(cfg); err != nil {
 		return err
 	}
-	return checkRequired(cfg)
+	return check(cfg)
+}
+
+func check(cfg *Config) error {
+	if err := checkRequired(cfg); err != nil {
+		return err
+	}
+	return checkWebhook(cfg)
+}
+
+// checkWebhook never repeats the values: the URL may carry a token, and the
+// error goes to the log.
+func checkWebhook(cfg *Config) error {
+	if cfg.WebhookURL == "" && cfg.WebhookSecret == "" {
+		return nil
+	}
+	if cfg.WebhookURL == "" {
+		return errors.New("WEBHOOK_SECRET is set but WEBHOOK_URL is not: set both, or neither to turn the webhook off")
+	}
+	if cfg.WebhookSecret == "" {
+		return errors.New("WEBHOOK_URL is set but WEBHOOK_SECRET is not: set both, or neither to turn the webhook off")
+	}
+	u, err := url.Parse(cfg.WebhookURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return errors.New("WEBHOOK_URL must be an absolute http or https URL")
+	}
+	if len(cfg.WebhookSecret) < minWebhookSecretSize {
+		return fmt.Errorf("WEBHOOK_SECRET must be at least %d characters", minWebhookSecretSize)
+	}
+	return nil
 }
 
 func checkRequired(cfg *Config) error {

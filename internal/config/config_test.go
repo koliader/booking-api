@@ -59,3 +59,82 @@ func TestLoadFileKeepsQuotedHashAndParsesDuration(t *testing.T) {
 	require.Equal(t, hash, cfg.AdminPasswordHash, "the $ in the hash are not expanded")
 	require.Equal(t, 12*time.Hour, cfg.AccessTokenDuration)
 }
+
+// setRequired sets every required variable, for tests about the others.
+func setRequired(t *testing.T) {
+	t.Helper()
+	for key, value := range map[string]string{
+		"ENVIRONMENT":           "docker",
+		"DB_SOURCE":             "postgresql://u:p@db:5432/booking",
+		"TOKEN_KEY":             "dev-only-signing-key-change-me-0123456789",
+		"ACCESS_TOKEN_DURATION": "12h",
+		"ADMIN_LOGIN":           "admin",
+		"ADMIN_PASSWORD_HASH":   "hash",
+		"SERVER_ADDRESS":        "0.0.0.0:8080",
+		"SALON_TIMEZONE":        "Europe/Sofia",
+		"OPENS_AT":              "09:00",
+		"CLOSES_AT":             "19:00",
+	} {
+		t.Setenv(key, value)
+	}
+}
+
+func TestWebhookConfig(t *testing.T) {
+	const (
+		url    = "https://n8n.example.com/webhook/bookings"
+		secret = "0123456789abcdef0123456789abcdef" // 32 characters
+	)
+	tests := map[string]struct {
+		url, secret string
+		err         string
+	}{
+		"both empty: off":   {},
+		"both set: on":      {url: url, secret: secret},
+		"http is allowed":   {url: "http://127.0.0.1:5678/webhook/bookings", secret: secret},
+		"only the url":      {url: url, err: "WEBHOOK_URL is set but WEBHOOK_SECRET is not"},
+		"only the secret":   {secret: secret, err: "WEBHOOK_SECRET is set but WEBHOOK_URL is not"},
+		"short secret":      {url: url, secret: secret[1:], err: "WEBHOOK_SECRET must be at least 32 characters"},
+		"relative url":      {url: "/webhook/bookings", secret: secret, err: "WEBHOOK_URL must be"},
+		"no scheme":         {url: "n8n.example.com/webhook", secret: secret, err: "WEBHOOK_URL must be"},
+		"host without //":   {url: "localhost:5678/webhook", secret: secret, err: "WEBHOOK_URL must be"},
+		"other scheme":      {url: "ftp://n8n.example.com/webhook", secret: secret, err: "WEBHOOK_URL must be"},
+		"no host":           {url: "https:///webhook", secret: secret, err: "WEBHOOK_URL must be"},
+		"port without host": {url: "http://:5678/webhook", secret: secret, err: "WEBHOOK_URL must be"},
+		"not a url":         {url: "http://host:port/%zz", secret: secret, err: "WEBHOOK_URL must be"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("WEBHOOK_URL", tt.url)
+			t.Setenv("WEBHOOK_SECRET", tt.secret)
+
+			cfg, err := Load(t.TempDir())
+			if tt.err == "" {
+				require.NoError(t, err)
+				require.Equal(t, tt.url != "", cfg.WebhookEnabled())
+				require.Equal(t, tt.url, cfg.WebhookURL)
+				require.Equal(t, tt.secret, cfg.WebhookSecret)
+				return
+			}
+			require.ErrorContains(t, err, tt.err)
+			if tt.secret != "" {
+				require.NotContains(t, err.Error(), tt.secret)
+			}
+		})
+	}
+}
+
+// app.env written before the webhook existed has neither variable: setting
+// them in the environment must still turn it on.
+func TestLoadFileReadsOptionalKeysFromEnvironment(t *testing.T) {
+	setRequired(t)
+	t.Setenv("ENVIRONMENT", "")
+	t.Setenv("WEBHOOK_URL", "http://127.0.0.1:5678/webhook/bookings")
+	t.Setenv("WEBHOOK_SECRET", "0123456789abcdef0123456789abcdef")
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.env"), []byte("ENVIRONMENT=dev\n"), 0o600))
+
+	cfg, err := Load(dir)
+	require.NoError(t, err)
+	require.True(t, cfg.WebhookEnabled())
+}
