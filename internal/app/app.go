@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/koliader/booking-api/internal/config"
+	"github.com/koliader/booking-api/internal/domain"
 	auth_service "github.com/koliader/booking-api/internal/service/auth"
 	bookings_service "github.com/koliader/booking-api/internal/service/bookings"
 	masters_service "github.com/koliader/booking-api/internal/service/masters"
@@ -22,6 +24,7 @@ import (
 	sqlc "github.com/koliader/booking-api/internal/store/db/sqlc"
 	"github.com/koliader/booking-api/internal/token"
 	"github.com/koliader/booking-api/internal/transport/api"
+	"github.com/koliader/booking-api/internal/transport/webhook"
 )
 
 func Run(cfg config.Config) error {
@@ -49,7 +52,8 @@ func Run(cfg config.Config) error {
 
 	serviceRepo := db.NewPostgresServiceRepository(store)
 	masterRepo := db.NewPostgresMasterRepository(store)
-	bookingRepo := db.NewPostgresBookingRepository(store, nil)
+	outboxRepo := db.NewPostgresOutboxRepository(store)
+	bookingRepo := db.NewPostgresBookingRepository(store, bookingCreated(cfg))
 
 	server, err := api.NewServer(cfg, api.Services{
 		Services: services_service.NewService(serviceRepo),
@@ -66,11 +70,34 @@ func Run(cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("cannot create server: %w", err)
 	}
+
+	var background sync.WaitGroup
+	// Before the pool closes: stop covers a server that failed on its own.
+	defer background.Wait()
+	defer stop()
+	background.Go(func() { webhook.Cleanup(ctx, outboxRepo) })
+	if cfg.WebhookEnabled() {
+		sender := webhook.NewSender(cfg.WebhookURL, cfg.WebhookSecret, webhook.RequestTimeout)
+		background.Go(func() { webhook.NewDispatcher(outboxRepo, sender).Run(ctx) })
+	}
+	log.Info().Bool("enabled", cfg.WebhookEnabled()).Msg("webhook")
+
 	if err := server.Serve(ctx, cfg.ServerAddress); err != nil {
 		return fmt.Errorf("cannot serve: %w", err)
 	}
 	log.Info().Msg("booking-api stopped")
 	return nil
+}
+
+// bookingCreated builds the event of a new booking, or is nil with the webhook
+// turned off: then no events are recorded, rather than piling up undelivered.
+func bookingCreated(cfg config.Config) db.BookingEventFunc {
+	if !cfg.WebhookEnabled() {
+		return nil
+	}
+	return func(b domain.Booking) (domain.Event, error) {
+		return webhook.BookingCreated(b, cfg.SalonTimezone)
+	}
 }
 
 // setupLogger writes readable lines in development and JSON everywhere else.
