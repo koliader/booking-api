@@ -20,6 +20,7 @@ func TestLoadEnvReadsEveryKey(t *testing.T) {
 	t.Setenv("SALON_TIMEZONE", "Europe/Sofia")
 	t.Setenv("OPENS_AT", "09:00")
 	t.Setenv("CLOSES_AT", "19:00")
+	unsetWebhook(t)
 
 	cfg, err := Load(t.TempDir())
 	require.NoError(t, err)
@@ -45,6 +46,7 @@ func TestLoadEnvReportsMissingKeys(t *testing.T) {
 
 func TestLoadFileKeepsQuotedHashAndParsesDuration(t *testing.T) {
 	t.Setenv("ENVIRONMENT", "")
+	unsetWebhook(t)
 	dir := t.TempDir()
 	const hash = `$argon2id$v=19$m=65536,t=1,p=8$c2FsdA$aGFzaA`
 	env := "DB_SOURCE=postgresql://u:p@localhost:5432/booking\n" +
@@ -58,6 +60,13 @@ func TestLoadFileKeepsQuotedHashAndParsesDuration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, hash, cfg.AdminPasswordHash, "the $ in the hash are not expanded")
 	require.Equal(t, 12*time.Hour, cfg.AccessTokenDuration)
+}
+
+// unsetWebhook keeps a webhook set in the developer's shell out of a test.
+func unsetWebhook(t *testing.T) {
+	t.Helper()
+	t.Setenv("WEBHOOK_URL", "")
+	t.Setenv("WEBHOOK_SECRET", "")
 }
 
 // setRequired sets every required variable, for tests about the others.
