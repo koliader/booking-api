@@ -49,6 +49,12 @@ type AuthService interface {
 	Login(ctx context.Context, login, password string) (auth_service.Token, error)
 }
 
+// Outbox shows and repeats what the webhook could not deliver.
+type Outbox interface {
+	Backlog(ctx context.Context) (domain.EventBacklog, error)
+	RequeueFailed(ctx context.Context) (int64, error)
+}
+
 // Services groups what NewServer needs, so adding one is not a signature change
 // at every call site.
 type Services struct {
@@ -56,6 +62,7 @@ type Services struct {
 	Masters  MastersService
 	Bookings BookingsService
 	Auth     AuthService
+	Outbox   Outbox
 	Tokens   middleware.TokenVerifier
 	Health   HealthCheck
 }
@@ -78,6 +85,7 @@ type Server struct {
 	masters  MastersService
 	bookings BookingsService
 	auth     AuthService
+	outbox   Outbox
 	tokens   middleware.TokenVerifier
 }
 
@@ -93,6 +101,7 @@ func NewServer(config config.Config, deps Services) (*Server, error) {
 		masters:  deps.Masters,
 		bookings: deps.Bookings,
 		auth:     deps.Auth,
+		outbox:   deps.Outbox,
 		tokens:   deps.Tokens,
 	}
 	if err := server.setupRouter(); err != nil {
@@ -145,6 +154,8 @@ func (s *Server) setupRouter() error {
 	admin.PUT("/masters/:id", s.updateMaster)
 	admin.GET("/bookings", s.listBookings)
 	admin.PATCH("/bookings/:id/status", s.updateBookingStatus)
+	admin.GET("/webhook/status", s.webhookStatus)
+	admin.POST("/webhook/retry", s.retryWebhook)
 
 	s.router = router
 	return nil

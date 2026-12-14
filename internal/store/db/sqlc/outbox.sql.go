@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -46,6 +47,40 @@ func (q *Queries) ClaimOutboxEvent(ctx context.Context, leaseSeconds float64) (C
 		&i.Attempts,
 	)
 	return i, err
+}
+
+const countUndeliveredOutboxEvents = `-- name: CountUndeliveredOutboxEvents :many
+SELECT status, count(*) AS events, min(created_at)::timestamptz AS oldest_created_at
+FROM outbox
+WHERE status <> 'delivered'
+GROUP BY status
+`
+
+type CountUndeliveredOutboxEventsRow struct {
+	Status          string    `json:"status"`
+	Events          int64     `json:"events"`
+	OldestCreatedAt time.Time `json:"oldest_created_at"`
+}
+
+// One row for each status that has events.
+func (q *Queries) CountUndeliveredOutboxEvents(ctx context.Context) ([]CountUndeliveredOutboxEventsRow, error) {
+	rows, err := q.db.Query(ctx, countUndeliveredOutboxEvents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountUndeliveredOutboxEventsRow{}
+	for rows.Next() {
+		var i CountUndeliveredOutboxEventsRow
+		if err := rows.Scan(&i.Status, &i.Events, &i.OldestCreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteDeliveredOutboxEvents = `-- name: DeleteDeliveredOutboxEvents :execrows
@@ -105,6 +140,20 @@ type MarkOutboxEventFailedParams struct {
 func (q *Queries) MarkOutboxEventFailed(ctx context.Context, arg MarkOutboxEventFailedParams) error {
 	_, err := q.db.Exec(ctx, markOutboxEventFailed, arg.LastError, arg.ID, arg.Attempts)
 	return err
+}
+
+const requeueFailedOutboxEvents = `-- name: RequeueFailedOutboxEvents :execrows
+UPDATE outbox
+SET status = 'pending', attempts = 0, next_attempt_at = now()
+WHERE status = 'failed'
+`
+
+func (q *Queries) RequeueFailedOutboxEvents(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, requeueFailedOutboxEvents)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const retryOutboxEvent = `-- name: RetryOutboxEvent :exec

@@ -85,6 +85,35 @@ func (r *PostgresOutboxRepository) DeleteDelivered(ctx context.Context, age time
 	return deleted, nil
 }
 
+// Backlog counts the events that have not been delivered.
+func (r *PostgresOutboxRepository) Backlog(ctx context.Context) (domain.EventBacklog, error) {
+	rows, err := r.store.CountUndeliveredOutboxEvents(ctx)
+	if err != nil {
+		return domain.EventBacklog{}, fmt.Errorf("count undelivered outbox events: %w", err)
+	}
+	var backlog domain.EventBacklog
+	for _, row := range rows {
+		switch row.Status {
+		case "pending":
+			backlog.Pending = row.Events
+			backlog.OldestPendingAt = row.OldestCreatedAt
+		case "failed":
+			backlog.Failed = row.Events
+		}
+	}
+	return backlog, nil
+}
+
+// RequeueFailed makes every failed event due now, with all its attempts ahead,
+// and returns how many there were.
+func (r *PostgresOutboxRepository) RequeueFailed(ctx context.Context) (int64, error) {
+	requeued, err := r.store.RequeueFailedOutboxEvents(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("requeue failed outbox events: %w", err)
+	}
+	return requeued, nil
+}
+
 // insertEvent records an event in the transaction q belongs to.
 func insertEvent(ctx context.Context, q *sqlc.Queries, event domain.Event) error {
 	err := q.InsertOutboxEvent(ctx, sqlc.InsertOutboxEventParams{

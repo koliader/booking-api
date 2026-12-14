@@ -64,6 +64,7 @@ func Run(cfg config.Config) error {
 			tokenMaker,
 			cfg.AccessTokenDuration,
 		),
+		Outbox: outboxRepo,
 		Tokens: tokenMaker,
 		Health: connPool.Ping,
 	})

@@ -42,3 +42,15 @@ WHERE id = sqlc.arg(id) AND attempts = sqlc.arg(attempts) AND status = 'pending'
 DELETE FROM outbox
 WHERE status = 'delivered'
   AND delivered_at < now() - make_interval(secs => sqlc.arg(older_than_seconds)::float8);
+
+-- name: CountUndeliveredOutboxEvents :many
+-- One row for each status that has events.
+SELECT status, count(*) AS events, min(created_at)::timestamptz AS oldest_created_at
+FROM outbox
+WHERE status <> 'delivered'
+GROUP BY status;
+
+-- name: RequeueFailedOutboxEvents :execrows
+UPDATE outbox
+SET status = 'pending', attempts = 0, next_attempt_at = now()
+WHERE status = 'failed';

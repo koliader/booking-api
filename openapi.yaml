@@ -226,6 +226,46 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /webhook/status:
+    get:
+      tags: [admin]
+      summary: Events the webhook has not delivered
+      description: Counts only. A growing `pending` or any `failed` means the receiver needs attention.
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The backlog
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, pending, failed, oldest_pending_at]
+                properties:
+                  enabled: { type: boolean, description: Whether events are recorded and sent. }
+                  pending: { type: integer, description: Waiting for the first or the next attempt. }
+                  failed: { type: integer, description: Given up; not sent again until a retry is asked for. }
+                  oldest_pending_at: { type: [string, "null"], format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /webhook/retry:
+    post:
+      tags: [admin]
+      summary: Send the failed events again
+      description: They are sent one by one after the answer; `/webhook/status` shows the progress.
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: Queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requeued]
+                properties: { requeued: { type: integer } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /auth/login:
     post:
       tags: [admin]

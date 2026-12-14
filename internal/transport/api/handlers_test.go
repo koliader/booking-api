@@ -116,6 +116,15 @@ func (fakeTokens) VerifyToken(t string) (*token.Payload, error) {
 	return nil, token.ErrInvalidToken
 }
 
+type fakeOutbox struct {
+	backlog  domain.EventBacklog
+	requeued int64
+	err      error
+}
+
+func (f fakeOutbox) Backlog(context.Context) (domain.EventBacklog, error) { return f.backlog, f.err }
+func (f fakeOutbox) RequeueFailed(context.Context) (int64, error)         { return f.requeued, f.err }
+
 func newTestServer(bookings *fakeBookings) *Server {
 	return newTestServerWith(&fakeServices{list: []domain.Service{{
 		ID: uuid.MustParse("11111111-1111-1111-1111-111111111111"), Name: "Педикюр",
@@ -129,6 +138,7 @@ func newTestServerWith(services *fakeServices, bookings *fakeBookings) *Server {
 		Masters:  &fakeMasters{list: []domain.Master{}},
 		Bookings: bookings,
 		Auth:     fakeAuth{},
+		Outbox:   fakeOutbox{},
 		Tokens:   fakeTokens{},
 		Health:   func(context.Context) error { return nil },
 	})

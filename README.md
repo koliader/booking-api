@@ -157,13 +157,17 @@ What a receiver should do:
 Anything but a 2xx is a failure, redirects included (they are not followed).
 Failed events are retried after 10 seconds, then twice as long each time, up to
 30 minutes, with jitter. After 200 attempts, about 3 days, the event becomes
-`failed`: an error is logged and the row stays in the `outbox` table. To send
-failed events again:
+`failed`: an error is logged and the row stays in the `outbox` table. The admin
+can see what is stuck and, once the receiver works, send failed events again:
 
-```sql
-SELECT id, created_at, last_error FROM outbox WHERE status = 'failed';
-UPDATE outbox SET status = 'pending', attempts = 0, next_attempt_at = now() WHERE status = 'failed';
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8090/webhook/status
+# {"enabled":true,"pending":0,"failed":2,"oldest_pending_at":null}
+curl -s -X POST -H "Authorization: Bearer $TOKEN" localhost:8090/webhook/retry
+# {"requeued":2}
 ```
+
+The reason of each failure is in the log and in `outbox.last_error`.
 
 Events go out one at a time per instance. Several instances share the work: a
 claimed event is leased for a minute, so two do not send it at once, and one

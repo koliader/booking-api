@@ -95,3 +95,13 @@ type Event struct {
 	// Attempt numbers the delivery attempt the event was claimed for, from 1.
 	Attempt int32
 }
+
+// EventBacklog counts the events the receiver does not have yet.
+type EventBacklog struct {
+	Pending int64
+	// Failed events are no longer sent until someone requeues them.
+	Failed int64
+	// OldestPendingAt is when the pending event waiting the longest was
+	// recorded; zero when there is none.
+	OldestPendingAt time.Time
+}

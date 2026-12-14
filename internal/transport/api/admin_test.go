@@ -23,6 +23,8 @@ func TestAdminRoutesNeedAnAdminToken(t *testing.T) {
 		{http.MethodPut, "/masters/" + uuid.NewString(), `{}`},
 		{http.MethodGet, "/bookings?date=2026-12-11", ""},
 		{http.MethodPatch, "/bookings/" + uuid.NewString() + "/status", `{}`},
+		{http.MethodGet, "/webhook/status", ""},
+		{http.MethodPost, "/webhook/retry", ""},
 	}
 	headers := []struct {
 		name       string

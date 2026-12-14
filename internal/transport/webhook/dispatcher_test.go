@@ -378,6 +378,56 @@ func TestLeaseOutlastsAnAttempt(t *testing.T) {
 	require.Greater(t, leaseDuration, RequestTimeout+recordTimeout)
 }
 
+func TestBacklogAndRequeue(t *testing.T) {
+	ctx := context.Background()
+	outbox := newOutbox(t)
+
+	backlog, err := outbox.Backlog(ctx)
+	require.NoError(t, err)
+	require.Zero(t, backlog)
+
+	oldest := time.Now().Add(-2 * time.Hour).Truncate(time.Microsecond)
+	rows := []struct {
+		status    string
+		createdAt time.Time
+	}{
+		{"pending", oldest},
+		{"pending", oldest.Add(time.Hour)},
+		{"failed", oldest.Add(-time.Hour)},
+		{"delivered", oldest.Add(-2 * time.Hour)},
+	}
+	for _, row := range rows {
+		_, err := testPool.Exec(ctx, `
+			INSERT INTO outbox (id, event_type, payload, status, attempts, next_attempt_at, created_at, delivered_at)
+			VALUES (gen_random_uuid(), 'test', '{}', $1, 7, now() + interval '1 hour', $2,
+			        CASE WHEN $1 = 'delivered' THEN now() END)`, row.status, row.createdAt)
+		require.NoError(t, err)
+	}
+
+	backlog, err = outbox.Backlog(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, backlog.Pending)
+	require.EqualValues(t, 1, backlog.Failed)
+	require.True(t, oldest.Equal(backlog.OldestPendingAt), "the failed one is older, but not pending")
+
+	requeued, err := outbox.RequeueFailed(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, requeued)
+
+	// Only the failed event is due, from its first attempt.
+	var due, untouched int
+	require.NoError(t, testPool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status = 'pending' AND attempts = 0 AND next_attempt_at <= now()),
+		       count(*) FILTER (WHERE attempts = 7 AND next_attempt_at > now())
+		FROM outbox`).Scan(&due, &untouched))
+	require.Equal(t, 1, due)
+	require.Equal(t, 3, untouched)
+
+	requeued, err = outbox.RequeueFailed(ctx)
+	require.NoError(t, err)
+	require.Zero(t, requeued)
+}
+
 func TestCleanupDeletesOnlyOldDeliveredEvents(t *testing.T) {
 	outbox := newOutbox(t)
 	ctx := context.Background()
