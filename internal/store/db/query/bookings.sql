@@ -1,3 +1,13 @@
+-- name: LockMasters :exec
+-- Taken before a booking gets a time, so that such changes of one master's day
+-- go one after another. Without it two that overlap wait for each other inside
+-- bookings_no_overlap, and one ends as a deadlock instead of a conflict. Ordered,
+-- for a change that needs two masters. NO KEY: foreign keys are not held up.
+SELECT id FROM masters
+WHERE id = ANY(sqlc.arg(master_ids)::uuid[])
+ORDER BY id
+FOR NO KEY UPDATE;
+
 -- name: CreateBooking :one
 INSERT INTO bookings (service_id, master_id, client_name, phone, comment, starts_at, ends_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)

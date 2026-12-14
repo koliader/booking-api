@@ -33,6 +33,9 @@ func NewPostgresBookingRepository(store *sqlc.Store, onCreated BookingEventFunc)
 func (r *PostgresBookingRepository) Create(ctx context.Context, b domain.NewBooking) (domain.Booking, error) {
 	var created domain.Booking
 	err := r.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		if err := q.LockMasters(ctx, []uuid.UUID{b.MasterID}); err != nil {
+			return err
+		}
 		id, err := q.CreateBooking(ctx, sqlc.CreateBookingParams{
 			ServiceID:  b.ServiceID,
 			MasterID:   b.MasterID,

@@ -191,6 +191,22 @@ func (q *Queries) ListBusyIntervals(ctx context.Context, arg ListBusyIntervalsPa
 	return items, nil
 }
 
+const lockMasters = `-- name: LockMasters :exec
+SELECT id FROM masters
+WHERE id = ANY($1::uuid[])
+ORDER BY id
+FOR NO KEY UPDATE
+`
+
+// Taken before a booking gets a time, so that such changes of one master's day
+// go one after another. Without it two that overlap wait for each other inside
+// bookings_no_overlap, and one ends as a deadlock instead of a conflict. Ordered,
+// for a change that needs two masters. NO KEY: foreign keys are not held up.
+func (q *Queries) LockMasters(ctx context.Context, masterIds []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockMasters, masterIds)
+	return err
+}
+
 const updateBookingStatus = `-- name: UpdateBookingStatus :one
 UPDATE bookings
 SET status = $2
