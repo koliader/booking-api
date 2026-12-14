@@ -2,28 +2,30 @@ package db
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/koliader/booking-api/internal/apperr"
 	"github.com/koliader/booking-api/internal/domain"
 	sqlc "github.com/koliader/booking-api/internal/store/db/sqlc"
 )
 
 const bookingNotFound = "booking not found"
 
-// BookingEventFunc describes a new booking as an event for the outbox.
-type BookingEventFunc func(domain.Booking) (domain.Event, error)
+// BookingEventFunc describes a change of a booking as an event for the outbox.
+type BookingEventFunc func(domain.BookingChange) (domain.Event, error)
 
 type PostgresBookingRepository struct {
-	store     *sqlc.Store
-	onCreated BookingEventFunc
+	store    *sqlc.Store
+	onChange BookingEventFunc
 }
 
-// NewPostgresBookingRepository returns the repository. With onCreated, every
-// new booking records the event it returns; nil records nothing.
-func NewPostgresBookingRepository(store *sqlc.Store, onCreated BookingEventFunc) *PostgresBookingRepository {
-	return &PostgresBookingRepository{store: store, onCreated: onCreated}
+// NewPostgresBookingRepository returns the repository. With onChange, every
+// new or changed booking records the event it returns; nil records nothing.
+func NewPostgresBookingRepository(store *sqlc.Store, onChange BookingEventFunc) *PostgresBookingRepository {
+	return &PostgresBookingRepository{store: store, onChange: onChange}
 }
 
 // Create stores a booking with status new. A booking overlapping a live one
@@ -48,19 +50,11 @@ func (r *PostgresBookingRepository) Create(ctx context.Context, b domain.NewBook
 		if err != nil {
 			return err
 		}
-		row, err := q.GetBooking(ctx, id)
+		created, err = getBooking(ctx, q, id)
 		if err != nil {
 			return err
 		}
-		created = toBooking(sqlc.ListBookingsRow(row))
-		if r.onCreated == nil {
-			return nil
-		}
-		event, err := r.onCreated(created)
-		if err != nil {
-			return err
-		}
-		return insertEvent(ctx, q, event)
+		return r.record(ctx, q, domain.BookingChange{Booking: created, At: created.CreatedAt})
 	})
 	if err != nil {
 		return domain.Booking{}, translate(err, "create booking", bookingNotFound)
@@ -69,11 +63,11 @@ func (r *PostgresBookingRepository) Create(ctx context.Context, b domain.NewBook
 }
 
 func (r *PostgresBookingRepository) Get(ctx context.Context, id uuid.UUID) (domain.Booking, error) {
-	row, err := r.store.GetBooking(ctx, id)
+	booking, err := getBooking(ctx, r.store.Queries, id)
 	if err != nil {
 		return domain.Booking{}, translate(err, "get booking", bookingNotFound)
 	}
-	return toBooking(sqlc.ListBookingsRow(row)), nil
+	return booking, nil
 }
 
 // List returns the bookings starting in [from, to), earliest first.
@@ -89,26 +83,93 @@ func (r *PostgresBookingRepository) List(ctx context.Context, from, to time.Time
 	return bookings, nil
 }
 
-// UpdateStatus sets the status of the booking with id and returns it. Moving
-// a cancelled booking back to live fails as apperr.AlreadyExists when its
-// time has been taken since.
+// UpdateStatus sets the status of the booking with id and returns it. A booking
+// that already has it is returned as it is. Moving a cancelled booking back to
+// live fails as apperr.AlreadyExists when its time has been taken since.
 func (r *PostgresBookingRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status domain.BookingStatus) (domain.Booking, error) {
-	var updated domain.Booking
-	err := r.store.ExecTx(ctx, func(q *sqlc.Queries) error {
-		if _, err := q.UpdateBookingStatus(ctx, sqlc.UpdateBookingStatusParams{ID: id, Status: string(status)}); err != nil {
-			return err
+	updated, err := r.change(ctx, id, func(q *sqlc.Queries, current domain.Booking) (time.Time, error) {
+		if current.Status == status {
+			return time.Time{}, errUnchanged
 		}
-		row, err := q.GetBooking(ctx, id)
-		if err != nil {
-			return err
+		if err := q.LockMasters(ctx, []uuid.UUID{current.MasterID}); err != nil {
+			return time.Time{}, err
 		}
-		updated = toBooking(sqlc.ListBookingsRow(row))
-		return nil
+		return q.UpdateBookingStatus(ctx, sqlc.UpdateBookingStatusParams{ID: id, Status: string(status)})
 	})
 	if err != nil {
 		return domain.Booking{}, translate(err, "update booking status", bookingNotFound)
 	}
 	return updated, nil
+}
+
+// Reschedule moves a booking and returns it. It fails as
+// apperr.FailedPrecondition when the booking is no longer the version the caller
+// has seen, and as apperr.AlreadyExists when the time is taken: the database
+// checks that, also under concurrent requests.
+func (r *PostgresBookingRepository) Reschedule(ctx context.Context, p domain.Reschedule) (domain.Booking, error) {
+	updated, err := r.change(ctx, p.BookingID, func(q *sqlc.Queries, current domain.Booking) (time.Time, error) {
+		if current.Version != p.Version {
+			return time.Time{}, apperr.New(apperr.FailedPrecondition, "the booking has just been changed, try again")
+		}
+		// Both, or two bookings that swap masters wait for each other.
+		if err := q.LockMasters(ctx, []uuid.UUID{current.MasterID, p.MasterID}); err != nil {
+			return time.Time{}, err
+		}
+		return q.RescheduleBooking(ctx, sqlc.RescheduleBookingParams{
+			ID:       p.BookingID,
+			MasterID: p.MasterID,
+			StartsAt: p.StartsAt,
+			EndsAt:   p.EndsAt,
+		})
+	})
+	if err != nil {
+		return domain.Booking{}, translate(err, "reschedule booking", bookingNotFound)
+	}
+	return updated, nil
+}
+
+// errUnchanged is returned by an update that had nothing to do.
+var errUnchanged = errors.New("booking unchanged")
+
+// change runs update on the locked booking and records the event of the change,
+// in one transaction. update returns when the change was made.
+func (r *PostgresBookingRepository) change(ctx context.Context, id uuid.UUID, update func(q *sqlc.Queries, current domain.Booking) (time.Time, error)) (domain.Booking, error) {
+	var result domain.Booking
+	err := r.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		if _, err := q.LockBooking(ctx, id); err != nil {
+			return err
+		}
+		previous, err := getBooking(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		changedAt, err := update(q, previous)
+		if errors.Is(err, errUnchanged) {
+			result = previous
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		result, err = getBooking(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		return r.record(ctx, q, domain.BookingChange{Booking: result, Previous: &previous, At: changedAt})
+	})
+	return result, err
+}
+
+// record stores the event of a change in the transaction q belongs to.
+func (r *PostgresBookingRepository) record(ctx context.Context, q *sqlc.Queries, change domain.BookingChange) error {
+	if r.onChange == nil {
+		return nil
+	}
+	event, err := r.onChange(change)
+	if err != nil {
+		return err
+	}
+	return insertEvent(ctx, q, event)
 }
 
 // BusyIntervals returns the live bookings of the given masters that overlap
@@ -124,9 +185,17 @@ func (r *PostgresBookingRepository) BusyIntervals(ctx context.Context, masterIDs
 	}
 	intervals := make([]domain.Interval, len(rows))
 	for i, row := range rows {
-		intervals[i] = domain.Interval{MasterID: row.MasterID, StartsAt: row.StartsAt, EndsAt: row.EndsAt}
+		intervals[i] = domain.Interval{BookingID: row.ID, MasterID: row.MasterID, StartsAt: row.StartsAt, EndsAt: row.EndsAt}
 	}
 	return intervals, nil
+}
+
+func getBooking(ctx context.Context, q *sqlc.Queries, id uuid.UUID) (domain.Booking, error) {
+	row, err := q.GetBooking(ctx, id)
+	if err != nil {
+		return domain.Booking{}, err
+	}
+	return toBooking(sqlc.ListBookingsRow(row)), nil
 }
 
 func toBooking(row sqlc.ListBookingsRow) domain.Booking {
@@ -143,5 +212,6 @@ func toBooking(row sqlc.ListBookingsRow) domain.Booking {
 		EndsAt:      row.EndsAt,
 		Status:      domain.BookingStatus(row.Status),
 		CreatedAt:   row.CreatedAt,
+		Version:     row.Version,
 	}
 }

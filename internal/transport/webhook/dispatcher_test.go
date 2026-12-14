@@ -88,7 +88,7 @@ func insertEvent(t *testing.T, payload string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	err := sqlc.New(testPool).InsertOutboxEvent(context.Background(), sqlc.InsertOutboxEventParams{
-		ID: id, EventType: bookingCreatedType, Payload: []byte(payload),
+		ID: id, EventType: bookingCreated, Payload: []byte(payload),
 	})
 	require.NoError(t, err)
 	return id
@@ -493,8 +493,8 @@ func TestBookingReachesTheReceiverButNotTheLogs(t *testing.T) {
 		Name: "Master " + uuid.NewString()[:8], ServiceIDs: []uuid.UUID{service.ID},
 	})
 	require.NoError(t, err)
-	bookings := db.NewPostgresBookingRepository(store, func(b domain.Booking) (domain.Event, error) {
-		return BookingCreated(b, "Europe/Sofia")
+	bookings := db.NewPostgresBookingRepository(store, func(change domain.BookingChange) (domain.Event, error) {
+		return BookingEvent(change, "Europe/Sofia")
 	})
 	startsAt := time.Date(2030, 1, 15, 10, 0, 0, 0, time.FixedZone("", 2*60*60))
 	booking, err := bookings.Create(ctx, domain.NewBooking{
@@ -532,13 +532,15 @@ func TestBookingReachesTheReceiverButNotTheLogs(t *testing.T) {
 			"starts_at":   "2030-01-15T08:00:00Z",
 			"ends_at":     "2030-01-15T09:00:00Z",
 			"timezone":    "Europe/Sofia",
+			"status":      "new",
+			"version":     float64(1),
 		},
 	}, body)
 
 	// Once more, down to failed.
 	d.maxAttempts = 1
 	statuses = []int{http.StatusInternalServerError}
-	event, err := BookingCreated(booking, "Europe/Sofia")
+	event, err := BookingEvent(domain.BookingChange{Booking: booking, At: booking.CreatedAt}, "Europe/Sofia")
 	require.NoError(t, err)
 	insertEvent(t, string(event.Payload))
 	d.deliverDue(ctx)

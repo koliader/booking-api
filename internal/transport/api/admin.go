@@ -3,11 +3,13 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
 	"github.com/koliader/booking-api/internal/domain"
+	bookings_service "github.com/koliader/booking-api/internal/service/bookings"
 	masters_service "github.com/koliader/booking-api/internal/service/masters"
 	services_service "github.com/koliader/booking-api/internal/service/services"
 )
@@ -174,6 +176,11 @@ type updateStatusRequest struct {
 	Status string `json:"status" binding:"required"`
 }
 
+type rescheduleRequest struct {
+	StartsAt time.Time `json:"starts_at" binding:"required"`
+	MasterID string    `json:"master_id" binding:"omitempty,uuid"`
+}
+
 func (s *Server) listBookings(ctx *gin.Context) {
 	var q listBookingsQuery
 	if err := ctx.ShouldBindQuery(&q); err != nil {
@@ -199,6 +206,29 @@ func (s *Server) updateBookingStatus(ctx *gin.Context) {
 		return
 	}
 	updated, err := s.bookings.UpdateStatus(ctx, id, domain.BookingStatus(req.Status))
+	if err != nil {
+		fail(ctx, err)
+		return
+	}
+	ctx.JSON(http.StatusOK, newAdminBookingResponse(updated))
+}
+
+func (s *Server) rescheduleBooking(ctx *gin.Context) {
+	id, ok := pathID(ctx)
+	if !ok {
+		return
+	}
+	var req rescheduleRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		badRequest(ctx, err)
+		return
+	}
+	params := bookings_service.RescheduleParams{BookingID: id, StartsAt: req.StartsAt}
+	if req.MasterID != "" {
+		masterID := uuid.MustParse(req.MasterID) // passed the uuid rule
+		params.MasterID = &masterID
+	}
+	updated, err := s.bookings.Reschedule(ctx, params)
 	if err != nil {
 		fail(ctx, err)
 		return

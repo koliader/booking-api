@@ -207,7 +207,9 @@ paths:
     patch:
       tags: [admin]
       summary: Confirm or cancel a booking
-      description: Bringing a cancelled booking back fails with 409 if its time has been taken since.
+      description: |
+        Bringing a cancelled booking back fails with 409 if its time has been
+        taken since. Setting the status the booking already has changes nothing.
       security: [{ bearer: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
       requestBody:
@@ -220,6 +222,39 @@ paths:
               properties: { status: { $ref: "#/components/schemas/BookingStatus" } }
       responses:
         "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/AdminBooking" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /bookings/{id}/time:
+    patch:
+      tags: [admin]
+      summary: Move a booking to another time
+      description: |
+        The time follows the rules of POST /bookings: in the future, on the hour
+        or half hour, inside opening hours. The visit keeps its length. The
+        booking's own present time does not count as taken. Asking for the time
+        and master it already has changes nothing.
+
+        409 if the time is taken, the booking is cancelled or in the past, or it
+        was changed by someone else at the same moment.
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [starts_at]
+              properties:
+                starts_at: { type: string, format: date-time, example: "2026-12-11T10:30:00+02:00" }
+                master_id: { type: string, format: uuid, description: Omit to keep the master. Another one has to perform the service. }
+      responses:
+        "200": { description: Moved, content: { application/json: { schema: { $ref: "#/components/schemas/AdminBooking" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -308,7 +343,7 @@ components:
     Unauthorized: { description: Missing, invalid or expired token, or wrong credentials, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Forbidden: { description: The token is not an admin's, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     NotFound: { description: No such record, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-    Conflict: { description: The time is already taken, or the name exists, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Conflict: { description: "The time is already taken, the name exists, or the booking cannot be changed any more", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     TooManyRequests:
       description: Over the rate limit
       headers: { Retry-After: { description: Seconds to wait, schema: { type: integer } } }

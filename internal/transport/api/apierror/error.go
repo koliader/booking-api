@@ -24,7 +24,7 @@ func ErrorResponse(message string) gin.H {
 // do next.
 func Status(code apperr.Code) int {
 	switch code {
-	case apperr.InvalidArgument, apperr.FailedPrecondition:
+	case apperr.InvalidArgument:
 		return http.StatusBadRequest
 	case apperr.Unauthenticated:
 		return http.StatusUnauthorized
@@ -34,9 +34,9 @@ func Status(code apperr.Code) int {
 		return http.StatusForbidden
 	case apperr.NotFound:
 		return http.StatusNotFound
-	case apperr.AlreadyExists:
-		// A taken slot or a duplicate name: the request was fine, the state
-		// conflicts with it.
+	case apperr.AlreadyExists, apperr.FailedPrecondition:
+		// A taken slot, a duplicate name, a cancelled booking to be moved: the
+		// request was fine, the state conflicts with it.
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError

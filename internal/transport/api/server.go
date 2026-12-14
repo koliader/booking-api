@@ -43,6 +43,7 @@ type BookingsService interface {
 	ListDay(ctx context.Context, date string) ([]domain.Booking, error)
 	Slots(ctx context.Context, serviceID uuid.UUID, masterID *uuid.UUID, date string) ([]time.Time, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status domain.BookingStatus) (domain.Booking, error)
+	Reschedule(ctx context.Context, p bookings_service.RescheduleParams) (domain.Booking, error)
 }
 
 type AuthService interface {
@@ -154,6 +155,7 @@ func (s *Server) setupRouter() error {
 	admin.PUT("/masters/:id", s.updateMaster)
 	admin.GET("/bookings", s.listBookings)
 	admin.PATCH("/bookings/:id/status", s.updateBookingStatus)
+	admin.PATCH("/bookings/:id/time", s.rescheduleBooking)
 	admin.GET("/webhook/status", s.webhookStatus)
 	admin.POST("/webhook/retry", s.retryWebhook)
 

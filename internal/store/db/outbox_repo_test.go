@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -16,13 +17,18 @@ import (
 // eventRecorder builds events and remembers their ids, so a test can look for
 // its own in a table that others write to.
 type eventRecorder struct {
-	ids []uuid.UUID
-	err error
+	mu      sync.Mutex
+	ids     []uuid.UUID
+	changes []domain.BookingChange
+	err     error
 }
 
-func (r *eventRecorder) build(b domain.Booking) (domain.Event, error) {
-	event := domain.Event{ID: uuid.New(), Type: "booking.created", Payload: []byte(`{"b": 1,  "a":"` + b.ID.String() + `"}`)}
+func (r *eventRecorder) build(change domain.BookingChange) (domain.Event, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	event := domain.Event{ID: uuid.New(), Type: "booking.created", Payload: []byte(`{"b": 1,  "a":"` + change.Booking.ID.String() + `"}`)}
 	r.ids = append(r.ids, event.ID)
+	r.changes = append(r.changes, change)
 	return event, r.err
 }
 
@@ -96,7 +102,7 @@ func TestCreateBookingIsUndoneWithoutItsEvent(t *testing.T) {
 	t.Run("the event cannot be stored", func(t *testing.T) {
 		f := newFixture(t)
 		sameID := uuid.New()
-		repo := db.NewPostgresBookingRepository(testStore, func(domain.Booking) (domain.Event, error) {
+		repo := db.NewPostgresBookingRepository(testStore, func(domain.BookingChange) (domain.Event, error) {
 			return domain.Event{ID: sameID, Type: "booking.created", Payload: []byte("{}")}, nil
 		})
 		_, err := repo.Create(ctx, newBooking(f, slotTomorrow(10)))

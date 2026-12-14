@@ -60,6 +60,7 @@ type fakeBookings struct {
 	err       error
 	listDate  string
 	newStatus domain.BookingStatus
+	moved     *bookings_service.RescheduleParams
 	slots     []time.Time
 	slotsArgs *slotsArgs
 }
@@ -90,6 +91,11 @@ func (f *fakeBookings) UpdateStatus(_ context.Context, id uuid.UUID, status doma
 	b := f.result
 	b.ID, b.Status = id, status
 	return b, f.err
+}
+
+func (f *fakeBookings) Reschedule(_ context.Context, p bookings_service.RescheduleParams) (domain.Booking, error) {
+	f.moved = &p
+	return f.result, f.err
 }
 
 type fakeAuth struct{}

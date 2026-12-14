@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/koliader/booking-api/internal/apperr"
 	"github.com/koliader/booking-api/internal/domain"
 )
 
@@ -23,6 +24,7 @@ func TestAdminRoutesNeedAnAdminToken(t *testing.T) {
 		{http.MethodPut, "/masters/" + uuid.NewString(), `{}`},
 		{http.MethodGet, "/bookings?date=2026-12-11", ""},
 		{http.MethodPatch, "/bookings/" + uuid.NewString() + "/status", `{}`},
+		{http.MethodPatch, "/bookings/" + uuid.NewString() + "/time", `{}`},
 		{http.MethodGet, "/webhook/status", ""},
 		{http.MethodPost, "/webhook/retry", ""},
 	}
@@ -124,6 +126,47 @@ func TestAdminUpdateBookingStatus(t *testing.T) {
 		"/bookings/not-an-id/status", `{"status": "confirmed"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.JSONEq(t, `{"error": "id must be an id"}`, rec.Body.String())
+}
+
+func TestAdminRescheduleBooking(t *testing.T) {
+	id, masterID := uuid.New(), uuid.New()
+	path := "/bookings/" + id.String() + "/time"
+	patch := func(bookings *fakeBookings, path, body string) *httptest.ResponseRecorder {
+		return doAs(newTestServer(bookings), "admin-token", http.MethodPatch, path, body)
+	}
+
+	bookings := &fakeBookings{}
+	rec := patch(bookings, path, `{"starts_at": "2026-12-11T10:30:00+02:00"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, id, bookings.moved.BookingID)
+	require.True(t, time.Date(2026, 12, 11, 8, 30, 0, 0, time.UTC).Equal(bookings.moved.StartsAt))
+	require.Nil(t, bookings.moved.MasterID, "no master requested")
+
+	rec = patch(bookings, path, `{"starts_at": "2026-12-11T10:30:00+02:00", "master_id": "`+masterID.String()+`"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, &masterID, bookings.moved.MasterID)
+
+	for name, tt := range map[string]struct{ path, body, message string }{
+		"no time":       {path, `{}`, "starts at is required"},
+		"not a time":    {path, `{"starts_at": "tomorrow"}`, "times must be RFC 3339, e.g. 2026-12-11T10:30:00+02:00"},
+		"not a master":  {path, `{"starts_at": "2026-12-11T10:30:00+02:00", "master_id": "Maria"}`, "master id must be an id"},
+		"not a booking": {"/bookings/not-an-id/time", `{"starts_at": "2026-12-11T10:30:00+02:00"}`, "id must be an id"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bookings := &fakeBookings{}
+			rec := patch(bookings, tt.path, tt.body)
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			require.JSONEq(t, `{"error": `+quote(tt.message)+`}`, rec.Body.String())
+			require.Nil(t, bookings.moved)
+		})
+	}
+
+	t.Run("a booking that cannot be moved is a conflict", func(t *testing.T) {
+		refused := apperr.New(apperr.FailedPrecondition, "a cancelled booking cannot be moved")
+		rec := patch(&fakeBookings{err: refused}, path, `{"starts_at": "2026-12-11T10:30:00+02:00"}`)
+		require.Equal(t, http.StatusConflict, rec.Code)
+		require.JSONEq(t, `{"error": "a cancelled booking cannot be moved"}`, rec.Body.String())
+	})
 }
 
 func TestAdminCreateService(t *testing.T) {

@@ -44,7 +44,7 @@ func (q *Queries) CreateBooking(ctx context.Context, arg CreateBookingParams) (u
 }
 
 const getBooking = `-- name: GetBooking :one
-SELECT b.id, b.service_id, b.master_id, b.client_name, b.phone, b.comment, b.starts_at, b.ends_at, b.status, b.created_at, s.name AS service_name, m.name AS master_name
+SELECT b.id, b.service_id, b.master_id, b.client_name, b.phone, b.comment, b.starts_at, b.ends_at, b.status, b.created_at, b.version, s.name AS service_name, m.name AS master_name
 FROM bookings b
 JOIN services s ON s.id = b.service_id
 JOIN masters m ON m.id = b.master_id
@@ -62,6 +62,7 @@ type GetBookingRow struct {
 	EndsAt      time.Time `json:"ends_at"`
 	Status      string    `json:"status"`
 	CreatedAt   time.Time `json:"created_at"`
+	Version     int32     `json:"version"`
 	ServiceName string    `json:"service_name"`
 	MasterName  string    `json:"master_name"`
 }
@@ -80,6 +81,7 @@ func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (GetBookingRow, 
 		&i.EndsAt,
 		&i.Status,
 		&i.CreatedAt,
+		&i.Version,
 		&i.ServiceName,
 		&i.MasterName,
 	)
@@ -87,7 +89,7 @@ func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (GetBookingRow, 
 }
 
 const listBookings = `-- name: ListBookings :many
-SELECT b.id, b.service_id, b.master_id, b.client_name, b.phone, b.comment, b.starts_at, b.ends_at, b.status, b.created_at, s.name AS service_name, m.name AS master_name
+SELECT b.id, b.service_id, b.master_id, b.client_name, b.phone, b.comment, b.starts_at, b.ends_at, b.status, b.created_at, b.version, s.name AS service_name, m.name AS master_name
 FROM bookings b
 JOIN services s ON s.id = b.service_id
 JOIN masters m ON m.id = b.master_id
@@ -111,6 +113,7 @@ type ListBookingsRow struct {
 	EndsAt      time.Time `json:"ends_at"`
 	Status      string    `json:"status"`
 	CreatedAt   time.Time `json:"created_at"`
+	Version     int32     `json:"version"`
 	ServiceName string    `json:"service_name"`
 	MasterName  string    `json:"master_name"`
 }
@@ -136,6 +139,7 @@ func (q *Queries) ListBookings(ctx context.Context, arg ListBookingsParams) ([]L
 			&i.EndsAt,
 			&i.Status,
 			&i.CreatedAt,
+			&i.Version,
 			&i.ServiceName,
 			&i.MasterName,
 		); err != nil {
@@ -150,7 +154,7 @@ func (q *Queries) ListBookings(ctx context.Context, arg ListBookingsParams) ([]L
 }
 
 const listBusyIntervals = `-- name: ListBusyIntervals :many
-SELECT master_id, starts_at, ends_at
+SELECT id, master_id, starts_at, ends_at
 FROM bookings
 WHERE master_id = ANY($1::uuid[])
   AND status <> 'cancelled'
@@ -165,6 +169,7 @@ type ListBusyIntervalsParams struct {
 }
 
 type ListBusyIntervalsRow struct {
+	ID       uuid.UUID `json:"id"`
 	MasterID uuid.UUID `json:"master_id"`
 	StartsAt time.Time `json:"starts_at"`
 	EndsAt   time.Time `json:"ends_at"`
@@ -180,7 +185,12 @@ func (q *Queries) ListBusyIntervals(ctx context.Context, arg ListBusyIntervalsPa
 	items := []ListBusyIntervalsRow{}
 	for rows.Next() {
 		var i ListBusyIntervalsRow
-		if err := rows.Scan(&i.MasterID, &i.StartsAt, &i.EndsAt); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.MasterID,
+			&i.StartsAt,
+			&i.EndsAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -189,6 +199,21 @@ func (q *Queries) ListBusyIntervals(ctx context.Context, arg ListBusyIntervalsPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockBooking = `-- name: LockBooking :one
+SELECT id FROM bookings
+WHERE id = $1
+FOR UPDATE
+`
+
+// Makes other changes of the booking wait until this transaction ends. Read the
+// booking with GetBooking afterwards, not here with a join: a statement that had
+// to wait sees the new row of bookings beside the old one of masters.
+func (q *Queries) LockBooking(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockBooking, id)
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lockMasters = `-- name: LockMasters :exec
@@ -207,11 +232,37 @@ func (q *Queries) LockMasters(ctx context.Context, masterIds []uuid.UUID) error 
 	return err
 }
 
+const rescheduleBooking = `-- name: RescheduleBooking :one
+UPDATE bookings
+SET master_id = $2, starts_at = $3, ends_at = $4, version = version + 1
+WHERE id = $1
+RETURNING clock_timestamp()::timestamptz AS changed_at
+`
+
+type RescheduleBookingParams struct {
+	ID       uuid.UUID `json:"id"`
+	MasterID uuid.UUID `json:"master_id"`
+	StartsAt time.Time `json:"starts_at"`
+	EndsAt   time.Time `json:"ends_at"`
+}
+
+func (q *Queries) RescheduleBooking(ctx context.Context, arg RescheduleBookingParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, rescheduleBooking,
+		arg.ID,
+		arg.MasterID,
+		arg.StartsAt,
+		arg.EndsAt,
+	)
+	var changed_at time.Time
+	err := row.Scan(&changed_at)
+	return changed_at, err
+}
+
 const updateBookingStatus = `-- name: UpdateBookingStatus :one
 UPDATE bookings
-SET status = $2
+SET status = $2, version = version + 1
 WHERE id = $1
-RETURNING id
+RETURNING clock_timestamp()::timestamptz AS changed_at
 `
 
 type UpdateBookingStatusParams struct {
@@ -219,9 +270,11 @@ type UpdateBookingStatusParams struct {
 	Status string    `json:"status"`
 }
 
-func (q *Queries) UpdateBookingStatus(ctx context.Context, arg UpdateBookingStatusParams) (uuid.UUID, error) {
+// The clock, not now(): that is when the transaction began, before it waited for
+// an earlier change.
+func (q *Queries) UpdateBookingStatus(ctx context.Context, arg UpdateBookingStatusParams) (time.Time, error) {
 	row := q.db.QueryRow(ctx, updateBookingStatus, arg.ID, arg.Status)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	var changed_at time.Time
+	err := row.Scan(&changed_at)
+	return changed_at, err
 }

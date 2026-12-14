@@ -2,6 +2,7 @@ package bookings_service
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -11,6 +12,13 @@ import (
 
 	"github.com/koliader/booking-api/internal/apperr"
 	"github.com/koliader/booking-api/internal/domain"
+)
+
+// What a new booking and a moved one are refused for alike.
+var (
+	errOutsideHours   = apperr.New(apperr.InvalidArgument, "the visit must fit within opening hours")
+	errTaken          = apperr.New(apperr.AlreadyExists, "this time is already taken")
+	errDoesNotPerform = apperr.New(apperr.InvalidArgument, "this master does not perform this service")
 )
 
 // Create books a service for a client. It checks the request, then picks the
@@ -37,7 +45,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (domain.Booking, e
 	startsAt := p.StartsAt.UTC()
 	endsAt := startsAt.Add(service.Duration())
 	if !s.hours.Fits(startsAt, endsAt) {
-		return domain.Booking{}, apperr.New(apperr.InvalidArgument, "the visit must fit within opening hours")
+		return domain.Booking{}, errOutsideHours
 	}
 
 	masterID, err := s.pickMaster(ctx, service.ID, p.MasterID, startsAt, endsAt)
@@ -67,6 +75,74 @@ func (s *Service) UpdateStatus(ctx context.Context, id uuid.UUID, status domain.
 		return domain.Booking{}, apperr.New(apperr.InvalidArgument, "status must be new, confirmed or cancelled")
 	}
 	return s.bookings.UpdateStatus(ctx, id, status)
+}
+
+// Reschedule moves a live, future booking. The new time follows the rules of
+// Create, but the visit keeps the length it was booked with, and the service may
+// have been switched off since. Asking for the time and master the booking
+// already has changes nothing.
+func (s *Service) Reschedule(ctx context.Context, p RescheduleParams) (domain.Booking, error) {
+	booking, err := s.bookings.Get(ctx, p.BookingID)
+	if err != nil {
+		return domain.Booking{}, err
+	}
+	if booking.Status == domain.BookingCancelled {
+		return domain.Booking{}, apperr.New(apperr.FailedPrecondition, "a cancelled booking cannot be moved")
+	}
+	if !booking.StartsAt.After(s.now()) {
+		return domain.Booking{}, apperr.New(apperr.FailedPrecondition, "a past booking cannot be moved")
+	}
+
+	masterID := booking.MasterID
+	if p.MasterID != nil {
+		masterID = *p.MasterID
+	}
+	if masterID == booking.MasterID && p.StartsAt.Equal(booking.StartsAt) {
+		return booking, nil
+	}
+
+	if err := s.checkStart(p.StartsAt); err != nil {
+		return domain.Booking{}, err
+	}
+	startsAt := p.StartsAt.UTC()
+	endsAt := startsAt.Add(booking.EndsAt.Sub(booking.StartsAt))
+	if !s.hours.Fits(startsAt, endsAt) {
+		return domain.Booking{}, errOutsideHours
+	}
+	if masterID != booking.MasterID {
+		if err := s.checkPerforms(ctx, masterID, booking.ServiceID); err != nil {
+			return domain.Booking{}, err
+		}
+	}
+
+	busy, err := s.bookings.BusyIntervals(ctx, []uuid.UUID{masterID}, startsAt, endsAt)
+	if err != nil {
+		return domain.Booking{}, err
+	}
+	for _, b := range busy {
+		// The booking does not stand in its own way: 10:00 can become 10:30.
+		if b.BookingID != booking.ID {
+			return domain.Booking{}, errTaken
+		}
+	}
+	return s.bookings.Reschedule(ctx, domain.Reschedule{
+		BookingID: booking.ID,
+		Version:   booking.Version,
+		MasterID:  masterID,
+		StartsAt:  startsAt,
+		EndsAt:    endsAt,
+	})
+}
+
+// checkPerforms reports whether the master works and performs the service,
+// whether or not the service can still be booked.
+func (s *Service) checkPerforms(ctx context.Context, masterID, serviceID uuid.UUID) error {
+	master, err := s.masters.Get(ctx, masterID)
+	if apperr.CodeOf(err) == apperr.NotFound ||
+		(err == nil && (!master.Active || !slices.Contains(master.ServiceIDs, serviceID))) {
+		return errDoesNotPerform
+	}
+	return err
 }
 
 func (s *Service) checkStart(startsAt time.Time) error {
@@ -103,7 +179,7 @@ func (s *Service) pickMaster(ctx context.Context, serviceID uuid.UUID, requested
 			return id, nil
 		}
 	}
-	return uuid.Nil, apperr.New(apperr.AlreadyExists, "this time is already taken")
+	return uuid.Nil, errTaken
 }
 
 // candidates returns the masters who may take the service: the requested one
@@ -122,7 +198,7 @@ func (s *Service) candidates(ctx context.Context, serviceID uuid.UUID, requested
 	}
 	if len(ids) == 0 {
 		if requested != nil {
-			return nil, apperr.New(apperr.InvalidArgument, "this master does not perform this service")
+			return nil, errDoesNotPerform
 		}
 		return nil, apperr.New(apperr.InvalidArgument, "this service is not available")
 	}

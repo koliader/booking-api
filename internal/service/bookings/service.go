@@ -26,8 +26,10 @@ const (
 // Repository is the slice of booking storage this service uses.
 type Repository interface {
 	Create(ctx context.Context, b domain.NewBooking) (domain.Booking, error)
+	Get(ctx context.Context, id uuid.UUID) (domain.Booking, error)
 	List(ctx context.Context, from, to time.Time) ([]domain.Booking, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status domain.BookingStatus) (domain.Booking, error)
+	Reschedule(ctx context.Context, p domain.Reschedule) (domain.Booking, error)
 	BusyIntervals(ctx context.Context, masterIDs []uuid.UUID, from, to time.Time) ([]domain.Interval, error)
 }
 
@@ -38,6 +40,7 @@ type ServiceReader interface {
 
 // MasterReader finds who can perform a service.
 type MasterReader interface {
+	Get(ctx context.Context, id uuid.UUID) (domain.Master, error)
 	ListForService(ctx context.Context, serviceID uuid.UUID) ([]domain.Master, error)
 }
 
@@ -69,4 +72,12 @@ type CreateParams struct {
 	ClientName string
 	Phone      string
 	Comment    string
+}
+
+// RescheduleParams asks to move a booking. MasterID is optional: without it the
+// master stays the same, because the client booked with that one.
+type RescheduleParams struct {
+	BookingID uuid.UUID
+	MasterID  *uuid.UUID
+	StartsAt  time.Time
 }

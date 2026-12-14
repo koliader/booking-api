@@ -24,6 +24,21 @@ type fakeBookings struct {
 	createErr error
 	listFrom  time.Time
 	listTo    time.Time
+	stored    map[uuid.UUID]domain.Booking
+	moved     []domain.Reschedule
+}
+
+func (f *fakeBookings) Get(_ context.Context, id uuid.UUID) (domain.Booking, error) {
+	b, ok := f.stored[id]
+	if !ok {
+		return domain.Booking{}, apperr.New(apperr.NotFound, "booking not found")
+	}
+	return b, nil
+}
+
+func (f *fakeBookings) Reschedule(_ context.Context, p domain.Reschedule) (domain.Booking, error) {
+	f.moved = append(f.moved, p)
+	return f.stored[p.BookingID], nil
 }
 
 func (f *fakeBookings) Create(_ context.Context, b domain.NewBooking) (domain.Booking, error) {
@@ -72,6 +87,18 @@ type fakeMasters map[uuid.UUID][]domain.Master
 
 func (f fakeMasters) ListForService(_ context.Context, serviceID uuid.UUID) ([]domain.Master, error) {
 	return f[serviceID], nil
+}
+
+func (f fakeMasters) Get(_ context.Context, id uuid.UUID) (domain.Master, error) {
+	for serviceID, masters := range f {
+		for _, m := range masters {
+			if m.ID == id {
+				m.ServiceIDs = []uuid.UUID{serviceID}
+				return m, nil
+			}
+		}
+	}
+	return domain.Master{}, apperr.New(apperr.NotFound, "master not found")
 }
 
 var sofia = mustLocation("Europe/Sofia")

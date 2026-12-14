@@ -22,6 +22,7 @@ type Booking struct {
 	EndsAt     time.Time `json:"ends_at"`
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"created_at"`
+	Version    int32     `json:"version"`
 }
 
 type Master struct {

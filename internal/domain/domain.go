@@ -65,6 +65,27 @@ type Booking struct {
 	EndsAt      time.Time
 	Status      BookingStatus
 	CreatedAt   time.Time
+	// Version is 1 for a new booking and grows by one with every change.
+	Version int32
+}
+
+// BookingChange is one change of a booking: it was created, got another status
+// or was moved.
+type BookingChange struct {
+	Booking Booking
+	// Previous is the booking before the change; nil for a new one.
+	Previous *Booking
+	At       time.Time
+}
+
+// Reschedule moves a booking to another time and, possibly, another master.
+type Reschedule struct {
+	BookingID uuid.UUID
+	// Version is the one the decision to move was based on.
+	Version  int32
+	MasterID uuid.UUID
+	StartsAt time.Time
+	EndsAt   time.Time
 }
 
 // NewBooking is a booking to be created; the store assigns its ID and status.
@@ -80,9 +101,10 @@ type NewBooking struct {
 
 // Interval is the time a master is taken by a live booking.
 type Interval struct {
-	MasterID uuid.UUID
-	StartsAt time.Time
-	EndsAt   time.Time
+	BookingID uuid.UUID
+	MasterID  uuid.UUID
+	StartsAt  time.Time
+	EndsAt    time.Time
 }
 
 // Event is a change to be announced to the webhook receiver.

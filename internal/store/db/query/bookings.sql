@@ -29,15 +29,31 @@ JOIN masters m ON m.id = b.master_id
 WHERE b.starts_at >= sqlc.arg(from_time) AND b.starts_at < sqlc.arg(to_time)
 ORDER BY b.starts_at, m.name;
 
--- name: UpdateBookingStatus :one
-UPDATE bookings
-SET status = $2
+-- name: LockBooking :one
+-- Makes other changes of the booking wait until this transaction ends. Read the
+-- booking with GetBooking afterwards, not here with a join: a statement that had
+-- to wait sees the new row of bookings beside the old one of masters.
+SELECT id FROM bookings
 WHERE id = $1
-RETURNING id;
+FOR UPDATE;
+
+-- name: UpdateBookingStatus :one
+-- The clock, not now(): that is when the transaction began, before it waited for
+-- an earlier change.
+UPDATE bookings
+SET status = $2, version = version + 1
+WHERE id = $1
+RETURNING clock_timestamp()::timestamptz AS changed_at;
+
+-- name: RescheduleBooking :one
+UPDATE bookings
+SET master_id = $2, starts_at = $3, ends_at = $4, version = version + 1
+WHERE id = $1
+RETURNING clock_timestamp()::timestamptz AS changed_at;
 
 -- name: ListBusyIntervals :many
 -- Live bookings of the given masters that overlap [from, to).
-SELECT master_id, starts_at, ends_at
+SELECT id, master_id, starts_at, ends_at
 FROM bookings
 WHERE master_id = ANY(sqlc.arg(master_ids)::uuid[])
   AND status <> 'cancelled'

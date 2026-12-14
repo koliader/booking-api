@@ -53,7 +53,7 @@ func Run(cfg config.Config) error {
 	serviceRepo := db.NewPostgresServiceRepository(store)
 	masterRepo := db.NewPostgresMasterRepository(store)
 	outboxRepo := db.NewPostgresOutboxRepository(store)
-	bookingRepo := db.NewPostgresBookingRepository(store, bookingCreated(cfg))
+	bookingRepo := db.NewPostgresBookingRepository(store, bookingEvent(cfg))
 
 	server, err := api.NewServer(cfg, api.Services{
 		Services: services_service.NewService(serviceRepo),
@@ -90,14 +90,15 @@ func Run(cfg config.Config) error {
 	return nil
 }
 
-// bookingCreated builds the event of a new booking, or is nil with the webhook
-// turned off: then no events are recorded, rather than piling up undelivered.
-func bookingCreated(cfg config.Config) db.BookingEventFunc {
+// bookingEvent builds the event of a new or changed booking, or is nil with the
+// webhook turned off: then no events are recorded, rather than piling up
+// undelivered.
+func bookingEvent(cfg config.Config) db.BookingEventFunc {
 	if !cfg.WebhookEnabled() {
 		return nil
 	}
-	return func(b domain.Booking) (domain.Event, error) {
-		return webhook.BookingCreated(b, cfg.SalonTimezone)
+	return func(change domain.BookingChange) (domain.Event, error) {
+		return webhook.BookingEvent(change, cfg.SalonTimezone)
 	}
 }
 
