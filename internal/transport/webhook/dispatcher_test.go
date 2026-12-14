@@ -363,6 +363,21 @@ func TestBackoff(t *testing.T) {
 	}
 }
 
+// An event has to outlive a weekend without the receiver, but not stay forever.
+func TestRetriesLastAboutThreeDays(t *testing.T) {
+	var total time.Duration
+	for attempt := int32(1); attempt < maxAttempts; attempt++ {
+		total += backoff(attempt)
+	}
+	require.Greater(t, total, 64*time.Hour)
+	require.Less(t, total, 80*time.Hour)
+}
+
+// Otherwise a second dispatcher would send an event that is still being sent.
+func TestLeaseOutlastsAnAttempt(t *testing.T) {
+	require.Greater(t, leaseDuration, RequestTimeout+recordTimeout)
+}
+
 func TestCleanupDeletesOnlyOldDeliveredEvents(t *testing.T) {
 	outbox := newOutbox(t)
 	ctx := context.Background()

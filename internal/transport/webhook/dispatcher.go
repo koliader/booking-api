@@ -13,7 +13,8 @@ import (
 
 const (
 	// RequestTimeout bounds one request, the reading of the response included.
-	RequestTimeout = 15 * time.Second
+	// Generous: a receiver may call several slow services before it answers.
+	RequestTimeout = 30 * time.Second
 
 	// leaseDuration is how long a claimed event is hidden from other
 	// dispatchers. It must outlast an attempt (RequestTimeout and then
@@ -23,9 +24,9 @@ const (
 
 	pollInterval = time.Second
 
-	// With these, an event is given up after 4 to 9 hours of failures,
-	// depending on the jitter.
-	maxAttempts  = 25
+	// With these, an event is given up after about 3 days of failures, so one
+	// recorded on a Friday evening outlives a receiver that is down until Monday.
+	maxAttempts  = 200
 	backoffFirst = 10 * time.Second
 	backoffMax   = 30 * time.Minute
 

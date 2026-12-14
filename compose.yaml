@@ -51,9 +51,9 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-    # In-flight requests and a webhook delivery get up to 20s to finish; Docker
+    # In-flight requests and a webhook delivery get up to 35s to finish; Docker
     # would kill the process after 10.
-    stop_grace_period: 25s
+    stop_grace_period: 45s
     restart: unless-stopped
 
 volumes:

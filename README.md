@@ -152,11 +152,11 @@ What a receiver should do:
 - remember `X-Webhook-Id` and ignore repeats. The id and the body are the same
   on every attempt. Delivery is at least once: an answer lost on the way back
   means the event comes again;
-- answer 2xx within 15 seconds, once the event is safely handled.
+- answer 2xx within 30 seconds, once the event is safely handled.
 
 Anything but a 2xx is a failure, redirects included (they are not followed).
 Failed events are retried after 10 seconds, then twice as long each time, up to
-30 minutes, with jitter. After 25 attempts, 4 to 9 hours, the event becomes
+30 minutes, with jitter. After 200 attempts, about 3 days, the event becomes
 `failed`: an error is logged and the row stays in the `outbox` table. To send
 failed events again:
 
