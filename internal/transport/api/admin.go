@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
 	"github.com/koliader/booking-api/internal/domain"
 	bookings_service "github.com/koliader/booking-api/internal/service/bookings"
@@ -68,6 +69,7 @@ func (s *Server) createService(ctx *gin.Context) {
 		fail(ctx, err)
 		return
 	}
+	log.Info().Stringer("service_id", created.ID).Msg("service created")
 	ctx.JSON(http.StatusCreated, newAdminServiceResponse(created))
 }
 
@@ -93,6 +95,7 @@ func (s *Server) updateService(ctx *gin.Context) {
 		fail(ctx, err)
 		return
 	}
+	log.Info().Stringer("service_id", updated.ID).Msg("service updated")
 	ctx.JSON(http.StatusOK, newAdminServiceResponse(updated))
 }
 
@@ -131,6 +134,7 @@ func (s *Server) createMaster(ctx *gin.Context) {
 		fail(ctx, err)
 		return
 	}
+	log.Info().Stringer("master_id", created.ID).Msg("master created")
 	ctx.JSON(http.StatusCreated, newAdminMasterResponse(created))
 }
 
@@ -154,6 +158,7 @@ func (s *Server) updateMaster(ctx *gin.Context) {
 		fail(ctx, err)
 		return
 	}
+	log.Info().Stringer("master_id", updated.ID).Msg("master updated")
 	ctx.JSON(http.StatusOK, newAdminMasterResponse(updated))
 }
 
@@ -210,6 +215,7 @@ func (s *Server) updateBookingStatus(ctx *gin.Context) {
 		fail(ctx, err)
 		return
 	}
+	logBooking(updated, "booking status set")
 	ctx.JSON(http.StatusOK, newAdminBookingResponse(updated))
 }
 
@@ -233,5 +239,6 @@ func (s *Server) rescheduleBooking(ctx *gin.Context) {
 		fail(ctx, err)
 		return
 	}
+	logBooking(updated, "booking moved")
 	ctx.JSON(http.StatusOK, newAdminBookingResponse(updated))
 }

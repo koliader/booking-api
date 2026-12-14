@@ -1,10 +1,10 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rs/zerolog/log"
 
 	"github.com/koliader/booking-api/internal/apperr"
 	"github.com/koliader/booking-api/internal/transport/api/apierror"
@@ -19,19 +19,18 @@ const maxBodyBytes = 16 << 10
 
 // badRequest reports a request that failed binding or validation.
 func badRequest(ctx *gin.Context, err error) {
-	ctx.JSON(http.StatusBadRequest, apierror.InvalidArguments(err))
+	body := apierror.InvalidArguments(err)
+	_ = ctx.Error(fmt.Errorf("%v", body["error"]))
+	ctx.JSON(http.StatusBadRequest, body)
 }
 
 // fail reports an error from a service. An *apperr.Error is shown to the
-// client as it is; anything else is logged and reported as an internal error,
-// so database or driver details never reach the response.
+// client as it is; anything else is reported as an internal error, so database
+// or driver details never reach the response. requestLogger logs the cause.
 func fail(ctx *gin.Context, err error) {
+	_ = ctx.Error(err)
 	appErr, ok := apperr.As(err)
 	if !ok || appErr.Code == apperr.Internal {
-		log.Error().Err(err).
-			Str("method", ctx.Request.Method).
-			Str("path", ctx.Request.URL.Path).
-			Msg("request failed")
 		ctx.JSON(http.StatusInternalServerError, apierror.ErrorResponse("internal error"))
 		return
 	}

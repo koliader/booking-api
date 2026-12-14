@@ -2,6 +2,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -39,23 +40,27 @@ func (m *Middleware) AdminMiddleware() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		accessToken, ok := bearerToken(ctx.GetHeader(authHeaderKey))
 		if !ok {
-			ctx.AbortWithStatusJSON(http.StatusUnauthorized,
-				apierror.ErrorResponse("missing or malformed bearer token"))
+			refuse(ctx, http.StatusUnauthorized, "missing or malformed bearer token")
 			return
 		}
 		payload, err := m.tokens.VerifyToken(accessToken)
 		if err != nil {
-			ctx.AbortWithStatusJSON(http.StatusUnauthorized,
-				apierror.ErrorResponse("invalid or expired token"))
+			refuse(ctx, http.StatusUnauthorized, "invalid or expired token")
 			return
 		}
 		if !payload.IsAdmin() {
-			ctx.AbortWithStatusJSON(http.StatusForbidden, apierror.ErrorResponse("no access"))
+			refuse(ctx, http.StatusForbidden, "no access")
 			return
 		}
 		ctx.Set(AuthorizationPayloadKey, payload)
 		ctx.Next()
 	}
+}
+
+// refuse ends the request and leaves the reason for the request log.
+func refuse(ctx *gin.Context, status int, reason string) {
+	_ = ctx.Error(errors.New(reason))
+	ctx.AbortWithStatusJSON(status, apierror.ErrorResponse(reason))
 }
 
 func bearerToken(header string) (string, bool) {

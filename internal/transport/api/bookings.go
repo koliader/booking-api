@@ -6,7 +6,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
+	"github.com/koliader/booking-api/internal/domain"
 	bookings_service "github.com/koliader/booking-api/internal/service/bookings"
 )
 
@@ -46,5 +48,19 @@ func (s *Server) createBooking(ctx *gin.Context) {
 		fail(ctx, err)
 		return
 	}
+	logBooking(booking, "booking created")
 	ctx.JSON(http.StatusCreated, newBookingConfirmation(booking))
+}
+
+// logBooking records what happened to a booking: ids and times only, never the
+// client's name, phone or comment.
+func logBooking(b domain.Booking, msg string) {
+	log.Info().
+		Stringer("booking_id", b.ID).
+		Stringer("service_id", b.ServiceID).
+		Stringer("master_id", b.MasterID).
+		Time("starts_at", b.StartsAt).
+		Str("status", string(b.Status)).
+		Int32("version", b.Version).
+		Msg(msg)
 }

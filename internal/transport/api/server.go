@@ -131,9 +131,10 @@ func (s *Server) setupRouter() error {
 		return fmt.Errorf("trusted proxies: %w", err)
 	}
 
+	// The logger is outside the recovery, so a panic is logged as a 500 too.
 	// Every middleware that applies to all routes is attached here; the admin
 	// check and the rate limits are attached per route below.
-	router.Use(gin.Recovery(), requestLogger(), corsPolicy(config.List(s.config.CORSOrigins)),
+	router.Use(requestLogger(), gin.Recovery(), corsPolicy(config.List(s.config.CORSOrigins)),
 		requestTimeout(timeout), limitBody())
 
 	router.GET("/health", s.healthz)

@@ -81,7 +81,13 @@ func Run(cfg config.Config) error {
 		sender := webhook.NewSender(cfg.WebhookURL, cfg.WebhookSecret, webhook.RequestTimeout)
 		background.Go(func() { webhook.NewDispatcher(outboxRepo, sender).Run(ctx) })
 	}
-	log.Info().Bool("enabled", cfg.WebhookEnabled()).Msg("webhook")
+	log.Info().
+		Str("environment", cfg.Environment).
+		Str("address", cfg.ServerAddress).
+		Str("timezone", cfg.SalonTimezone).
+		Bool("webhook", cfg.WebhookEnabled()).
+		Msg("booking-api starting")
+	context.AfterFunc(ctx, func() { log.Info().Msg("booking-api stopping") })
 
 	if err := server.Serve(ctx, cfg.ServerAddress); err != nil {
 		return fmt.Errorf("cannot serve: %w", err)

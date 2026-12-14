@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog/log"
 )
 
 type webhookStatusResponse struct {
@@ -43,5 +44,6 @@ func (s *Server) retryWebhook(ctx *gin.Context) {
 		fail(ctx, err)
 		return
 	}
+	log.Info().Int64("events", requeued).Msg("webhook: failed events requeued")
 	ctx.JSON(http.StatusOK, retryWebhookResponse{Requeued: requeued})
 }

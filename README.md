@@ -121,6 +121,16 @@ In deployment, set your own `TOKEN_KEY` and admin password: the ones in
 `app.env.example` are public. Behind a reverse proxy, set `TRUSTED_PROXIES`,
 or every client shares the proxy's rate limit.
 
+## Logs
+
+JSON lines on stderr, readable text with `ENVIRONMENT=dev`: the start and stop,
+every request with its status and the reason of a failure, and what changed
+(bookings, services, masters, admin sign-ins, webhook deliveries). 4xx are
+`warn`, 5xx are `error`; successful `/health` probes are left out.
+
+Names, phone numbers, comments, passwords and tokens are not logged. The client's
+IP is, but only when it hits the rate limit.
+
 ## Webhook
 
 With `WEBHOOK_URL` and `WEBHOOK_SECRET` set, every new booking and every
