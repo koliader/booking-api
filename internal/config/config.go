@@ -41,7 +41,7 @@ type Config struct {
 	// whose X-Forwarded-For is believed. Empty: the client IP is the peer
 	// address, and the header is ignored, so it cannot dodge the rate limit.
 	TrustedProxies string `mapstructure:"TRUSTED_PROXIES" config:"optional"`
-	// Where new bookings are announced, and the HMAC-SHA256 key the requests
+	// Where new and changed bookings are announced, and the HMAC-SHA256 key the requests
 	// are signed with (at least 32 characters). Set both, or neither to turn
 	// the webhook off.
 	WebhookURL    string `mapstructure:"WEBHOOK_URL" config:"optional"`
@@ -51,7 +51,7 @@ type Config struct {
 // minWebhookSecretSize is the key length below which a key can be guessed.
 const minWebhookSecretSize = 32
 
-// WebhookEnabled reports whether new bookings are announced to a receiver.
+// WebhookEnabled reports whether bookings are announced to a receiver.
 func (c Config) WebhookEnabled() bool {
 	return c.WebhookURL != ""
 }

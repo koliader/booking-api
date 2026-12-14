@@ -41,7 +41,7 @@ internal/store/db            Postgres repositories over sqlc; they own their
                              transactions and turn pg errors into apperr codes
 internal/store/db/migration  golang-migrate migrations (schema, demo seed)
 internal/transport/api       Gin: handlers, middleware, error mapping
-internal/transport/webhook   the event of a new booking, its signed delivery
+internal/transport/webhook   the events of a booking, their signed delivery
 internal/token               JWT (HS256) maker and verifier
 internal/apperr              error codes shared by the layers
 ```
